@@ -19,6 +19,7 @@ type SidebarProps = {
   onRegisterBiometric: () => void
   onExcelImport: () => void
   onExport: () => void
+  onRecoveryExport: () => void
   onRestore: () => void
   onLock: () => void
   onChangePassword: () => void
@@ -47,6 +48,7 @@ export function Sidebar({
   onRegisterBiometric,
   onExcelImport,
   onExport,
+  onRecoveryExport,
   onRestore,
   onLock,
   onChangePassword,
@@ -122,6 +124,9 @@ export function Sidebar({
           )}
           <button type="button" className="secondary small" onClick={onExcelImport}>Import Excel</button>
           <button type="button" className="secondary small" onClick={onExport}>Export</button>
+          {webauthnAvailable && (
+            <button type="button" className="secondary small" onClick={onRecoveryExport}>Recovery Export</button>
+          )}
           <button type="button" className="secondary small" onClick={onRestore}>Restore</button>
           <button type="button" className="secondary small" onClick={onChangePassword}>Change Password</button>
           <button type="button" className="secondary small" onClick={onLock}>Lock now</button>

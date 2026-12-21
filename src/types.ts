@@ -45,7 +45,7 @@ export type SyncConfig = {
   username: string
 }
 
-export type ModalMode = 'view' | 'add' | 'edit' | 'change-password' | null
+export type ModalMode = 'view' | 'add' | 'edit' | 'change-password' | 'recovery-export' | null
 
 export type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>

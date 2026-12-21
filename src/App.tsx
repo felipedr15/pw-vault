@@ -19,6 +19,7 @@ import { EntryForm } from './components/EntryForm'
 import { SyncPanel } from './components/SyncPanel'
 import { Modal } from './components/Modal'
 import { ChangePasswordForm } from './components/ChangePasswordForm'
+import { RecoveryExportForm } from './components/RecoveryExportForm'
 
 const emptyForm: EntryFormData = {
   title: '',
@@ -646,6 +647,7 @@ function App() {
             onRegisterBiometric={handleRegisterBiometric}
             onExcelImport={() => fileInputRef.current?.click()}
             onExport={exportVault}
+            onRecoveryExport={() => setModalMode('recovery-export')}
             onRestore={() => backupFileRef.current?.click()}
             onLock={requestLock}
             onChangePassword={() => setModalMode('change-password')}
@@ -726,6 +728,9 @@ function App() {
               onSave={handleSaveEntry}
               onCancel={closeModal}
             />
+          )}
+          {modalMode === 'recovery-export' && !isLocked && webauthnAvailable && (
+            <RecoveryExportForm onCancel={closeModal} />
           )}
           {modalMode === 'change-password' && (
             <ChangePasswordForm

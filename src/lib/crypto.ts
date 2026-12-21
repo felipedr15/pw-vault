@@ -99,3 +99,27 @@ export async function unwrapMasterPassword(secret: Uint8Array, wrapped: Encrypte
   )
   return new TextDecoder().decode(decrypted)
 }
+
+// Recovery export is deliberately independent of persistence, cloud sync and
+// passkey registration. Its only output is a verified encrypted backup.
+export async function createRecoveryBackup(
+  currentPassword: string,
+  newPassword: string,
+  originalBlob: string,
+): Promise<{ backup: { encrypted: true; vaultBlob: string; exportedAt: string; version: 2 }; count: number }> {
+  if (newPassword.length < 16) throw new Error('Use at least 16 characters for the recovery password.')
+  if (newPassword === currentPassword) throw new Error('Choose a different recovery password.')
+  const payload = await decryptVault(currentPassword, originalBlob)
+  if (!Array.isArray(payload.items) || payload.items.length === 0) {
+    throw new Error('There are no saved entries in this vault to recover.')
+  }
+  const vaultBlob = await encryptVault(newPassword, payload)
+  const verified = await decryptVault(newPassword, vaultBlob)
+  if (JSON.stringify(verified) !== JSON.stringify(payload)) {
+    throw new Error('Recovery backup verification failed.')
+  }
+  return {
+    backup: { encrypted: true, vaultBlob, exportedAt: new Date().toISOString().slice(0, 10), version: 2 },
+    count: payload.items.length,
+  }
+}
