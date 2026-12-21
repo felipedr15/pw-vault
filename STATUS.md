@@ -21,3 +21,15 @@ Branch `feature/vault-phases-2-5`, based on the live commit `5a4ace5`. Local onl
 - Passwords of 8 to 64 characters with selectable character kinds, custom symbols, excluded characters and look-alike avoidance. Passphrases of 4 to 12 words from the EFF large wordlist. PINs of 4 to 12 digits that skip runs such as `1234`.
 - Available on its own and inside every password field. A value can be saved straight into a new entry.
 - Strength feedback and reuse detection run on the device only. Strength is an estimate and does not check for leaked passwords.
+
+## Phase 4: security and synchronization
+
+- Sync merges changes and never replaces a version it has not seen. Two open tabs no longer overwrite each other. See [SECURITY.md](SECURITY.md).
+- Sensitive actions need a fresh sign-in. The vault also locks when a phone wakes after the timeout.
+- **Check a backup** opens a backup and all of its files, compares it with the vault and changes nothing. Restore accepts a backup made with a different password.
+- Website icons are drawn locally. A content security policy blocks outside scripts and connections.
+- `xlsx` comes from its maintainer's own server, because the npm copy no longer gets fixes. `npm audit` reports nothing in code that ships to users.
+
+### Release order
+
+The Worker and the site can be released in either order. Until both are out, sync pauses and does not risk an overwrite: the new app does not write to the old Worker, and the new Worker refuses saves from the old app. The database schema is unchanged.

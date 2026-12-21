@@ -39,7 +39,7 @@ async function openProfile(seed = {}) {
   await context.route((url) => url.origin !== ORIGIN && url.protocol.startsWith('http'), (route) => {
     requests.push(`${route.request().method()} ${new URL(route.request().url()).origin}`)
     return route.request().url().includes('sync.invalid')
-      ? route.fulfill({ json: { blob: null }, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' } })
+      ? route.fulfill({ json: { blob: null, updatedAt: '2026-01-01T00:00:00.000Z', conditionalWrites: true }, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' } })
       : route.abort()
   })
   const page = await context.newPage()
@@ -104,6 +104,7 @@ try {
   await page.getByRole('button', { name: 'Unlock with Biometric' }).click()
   await page.getByText('4 entries').waitFor()
   await pushed
+  await page.waitForFunction(() => localStorage.getItem('password_vault_sync_state_v1'))
   const before = await main.store()
   const syncCalls = () => main.requests.filter((r) => r.includes('sync.invalid')).length
   let syncBefore = syncCalls()

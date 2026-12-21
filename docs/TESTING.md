@@ -10,12 +10,14 @@ npm i --no-save playwright-core
 npm run test:e2e        # browser suites, run in parallel against dist/
 ```
 
-The browser suites need Google Chrome and a current build. Each uses throwaway profiles and blocks and records every outside request. `PLAYWRIGHT_CORE` can point to a `playwright-core` entry file outside the repository.
+The browser suites need Google Chrome and a current build. Each uses throwaway profiles and blocks and records every outside request. They are served with the production headers from `vercel.json`, except the recovery suite. `PLAYWRIGHT_CORE` can point to a `playwright-core` entry file outside the repository.
 
 | Suite | Covers |
 | --- | --- |
 | `tests/e2e/recovery.e2e.mjs` | Recovery Export and restore |
 | `tests/e2e/entries.e2e.mjs` | Opening a version 1 vault, typed entries, attachments, search, export, restore, import |
 | `tests/e2e/generator.e2e.mjs` | Generator options, saving into entries, reuse warnings |
+| `tests/e2e/sync.e2e.mjs` | Two devices against the real Worker code on local SQLite: merging, conflicts, mismatched passwords |
+| `tests/e2e/security.e2e.mjs` | Content security policy, fresh sign-in, backup check, two tabs, locking on waking |
 
 Not covered by automation: a physical Android device, the installed Android app, and the live sync service.

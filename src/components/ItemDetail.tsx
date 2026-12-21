@@ -12,15 +12,18 @@ type ItemDetailProps = {
   onDelete: (id: string, title: string) => void
   onCopy: (value: string, label: string) => void
   onDownload: (file: AttachmentMeta) => void
+  // Resolves to true once the user has recently proved who they are.
+  confirmUser: () => Promise<boolean>
 }
 
 type FieldRowProps = {
   def: FieldDef
   value: string
+  guard: () => Promise<boolean>
   onCopy: (value: string, label: string) => void
 }
 
-function FieldRow({ def, value, onCopy }: FieldRowProps) {
+function FieldRow({ def, value, guard, onCopy }: FieldRowProps) {
   const [shown, setShown] = useState(false)
   const url = def.input === 'url' ? safeUrl(value) : null
   const name = def.label.toLowerCase()
@@ -33,18 +36,18 @@ function FieldRow({ def, value, onCopy }: FieldRowProps) {
           : <span className={def.secret ? 'masked' : undefined}>{def.secret && !shown ? '••••••••••••' : value}</span>}
         <span className="detail-actions">
           {def.secret && (
-            <button type="button" className="secondary small" aria-label={`${shown ? 'Hide' : 'Show'} ${name}`} onClick={() => setShown((v) => !v)}>
+            <button type="button" className="secondary small" aria-label={`${shown ? 'Hide' : 'Show'} ${name}`} onClick={async () => { if (shown || await guard()) setShown(!shown) }}>
               {shown ? 'Hide' : 'Show'}
             </button>
           )}
-          <button type="button" className="secondary small" aria-label={`Copy ${name}`} onClick={() => onCopy(value, def.label)}>Copy</button>
+          <button type="button" className="secondary small" aria-label={`Copy ${name}`} onClick={async () => { if (await guard()) onCopy(value, def.label) }}>Copy</button>
         </span>
       </div>
     </div>
   )
 }
 
-export function ItemDetail({ item, reusedBy, onEdit, onDelete, onCopy, onDownload }: ItemDetailProps) {
+export function ItemDetail({ item, reusedBy, onEdit, onDelete, onCopy, onDownload, confirmUser }: ItemDetailProps) {
   const type = typeOf(item)
   const age = getPasswordAge(item)
   const files = item.attachments ?? []
@@ -58,7 +61,8 @@ export function ItemDetail({ item, reusedBy, onEdit, onDelete, onCopy, onDownloa
       <p className="updated">{type.label}{item.favorite ? ' · ★ Favorite' : ''}</p>
       {fieldsFor(item).map((def) => {
         const value = getField(item, def.key)
-        return value ? <FieldRow key={def.key} def={def} value={value} onCopy={onCopy} /> : null
+        return value ? <FieldRow key={def.key} def={def} value={value} onCopy={onCopy}
+          guard={async () => !(def.secret && type.sensitive) || confirmUser()} /> : null
       })}
       {item.notes && (
         <div className="detail-row">

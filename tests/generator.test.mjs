@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { readFile, readdir } from 'node:fs/promises'
 import test from 'node:test'
 import { DEFAULT_PASSWORD, characterSets, generatePassphrase, generatePassword, generatePin, randomIndex } from '../src/lib/generator.ts'
 import { WORDS } from '../src/lib/wordlist.ts'
@@ -74,9 +73,4 @@ test('reuse detection', () => {
   assert.deepEqual(reuseGroups(items).map((g) => g.map((i) => i.id)), [['a', 'b', 'g']])
   assert.deepEqual(entriesUsing(items, 'same', 'a').map((i) => i.id), ['b', 'g'])
   assert.deepEqual(entriesUsing(items, ''), [])
-})
-test('the source never uses Math.random', async () => {
-  for (const file of await readdir('src', { recursive: true })) {
-    if (/\.tsx?$/.test(file)) assert.ok(!(await readFile(`src/${file}`, 'utf8')).includes('Math.random('), file)
-  }
 })

@@ -12,6 +12,7 @@ type SidebarProps = {
   itemCount: number
   syncConfig: SyncConfig | null
   syncStatus: 'idle' | 'syncing' | 'synced' | 'error'
+  syncMessage: string
   onSyncPush: () => void
   onSyncDisconnect: () => void
   onSyncOpen: () => void
@@ -22,6 +23,7 @@ type SidebarProps = {
   onExport: () => void
   onRecoveryExport: () => void
   onRestore: () => void
+  onCheckBackup: () => void
   onLock: () => void
   onChangePassword: () => void
   theme: Theme
@@ -41,6 +43,7 @@ export function Sidebar({
   itemCount,
   syncConfig,
   syncStatus,
+  syncMessage,
   onSyncPush,
   onSyncDisconnect,
   onSyncOpen,
@@ -51,6 +54,7 @@ export function Sidebar({
   onExport,
   onRecoveryExport,
   onRestore,
+  onCheckBackup,
   onLock,
   onChangePassword,
   theme,
@@ -125,6 +129,7 @@ export function Sidebar({
             </button>
           )}
         </div>
+        {syncMessage && <p className="hint hint--warn" role="alert">{syncMessage}</p>}
         <div className="sidebar-actions">
           {!webauthnAvailable && (
             <button type="button" className="secondary small" onClick={onRegisterBiometric}>Set up Biometric</button>
@@ -135,6 +140,7 @@ export function Sidebar({
             <button type="button" className="secondary small" onClick={onRecoveryExport}>Recovery Export</button>
           )}
           <button type="button" className="secondary small" onClick={onRestore}>Restore</button>
+          <button type="button" className="secondary small" onClick={onCheckBackup}>Check a backup</button>
           <button type="button" className="secondary small" onClick={onChangePassword}>Change Password</button>
           <button type="button" className="secondary small" onClick={onLock}>Lock now</button>
           <button type="button" className="theme-toggle" onClick={toggleTheme}>

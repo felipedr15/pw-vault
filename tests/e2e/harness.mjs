@@ -2,6 +2,7 @@
 // throwaway headless Chrome context, and every outside request is recorded and blocked.
 import assert from 'node:assert/strict'
 import { pathToFileURL } from 'node:url'
+import { readFileSync } from 'node:fs'
 import { preview } from 'vite'
 
 const core = process.env.PLAYWRIGHT_CORE
@@ -11,8 +12,11 @@ export const VAULT = 'password_vault_blob_v1'
 export const PASSWORD = 'synthetic-master-only'
 
 export async function suite(name, run) {
+  // The production headers, so the content security policy is tested too.
+  const rules = JSON.parse(readFileSync('vercel.json', 'utf8')).headers.find((r) => r.source === '/(.*)').headers
+  const headers = Object.fromEntries(rules.map((h) => [h.key, h.value]))
   // Port 0 lets suites run side by side.
-  const server = await preview({ preview: { port: 0, host: 'localhost' }, logLevel: 'error' })
+  const server = await preview({ preview: { port: 0, host: 'localhost', headers }, logLevel: 'error' })
   const origin = `http://localhost:${server.httpServer.address().port}`
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
   let failures = 0

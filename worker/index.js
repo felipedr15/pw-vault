@@ -36,7 +36,7 @@ function getCorsHeaders(request, env) {
 function respond(data, status = 200, corsHeaders = {}) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders },
   })
 }
 
@@ -58,11 +58,43 @@ function makeToken() {
   return btoa(out)
 }
 
+// Only a hash is stored, so the sessions table cannot be used to sign in.
+async function hashToken(token) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token))
+  return 'sha256:' + btoa(String.fromCharCode(...new Uint8Array(digest)))
+}
+
+async function createSession(db, userId) {
+  const token = makeToken()
+  const expiresAt = new Date(Date.now() + SESSION_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  await db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').bind(await hashToken(token), userId, expiresAt).run()
+  return token
+}
+
+function isSameHash(a, b) {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+// The vault must look like this app's encrypted format, which also stops a
+// client from ever storing a plaintext vault by mistake.
+function isEncryptedVault(blob) {
+  try {
+    const parsed = JSON.parse(blob)
+    return ['salt', 'iv', 'data'].every((key) => typeof parsed[key] === 'string' && parsed[key]) && !('items' in parsed)
+  } catch { return false }
+}
+
 async function getUserId(db, authHeader) {
   if (!authHeader?.startsWith('Bearer ')) return null
   const token = authHeader.slice(7)
+  // A value from the table must not work as a token itself.
+  if (token.startsWith('sha256:')) return null
   const now = new Date().toISOString()
-  const row = await db.prepare('SELECT user_id FROM sessions WHERE token = ? AND expires_at > ?').bind(token, now).first()
+  // Sessions from before tokens were hashed stay valid until they expire.
+  const row = await db.prepare('SELECT user_id FROM sessions WHERE token IN (?, ?) AND expires_at > ?').bind(await hashToken(token), token, now).first()
   return row?.user_id ?? null
 }
 
@@ -137,10 +169,7 @@ export default {
       await env.DB.prepare('INSERT INTO users (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)')
         .bind(userId, username, `${salt}:${hash}`, new Date().toISOString()).run()
 
-      const token = makeToken()
-      const expiresAt = new Date(Date.now() + SESSION_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString()
-      await env.DB.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').bind(token, userId, expiresAt).run()
-      return respond({ token }, 201, cors)
+      return respond({ token: await createSession(env.DB, userId) }, 201, cors)
     }
 
     // POST /api/login
@@ -159,20 +188,16 @@ export default {
       }
 
       const user = await env.DB.prepare('SELECT id, password_hash FROM users WHERE username = ?').bind(username).first()
-      if (!user) return respond({ error: 'Invalid credentials' }, 401, cors)
-
-      const [salt] = user.password_hash.split(':')
+      // Does the same work for an unknown username, so timing does not reveal which exist.
+      const [salt] = (user?.password_hash ?? 'unknown:').split(':')
       const hash = await hashPassword(password, salt + username)
-      if (user.password_hash !== `${salt}:${hash}`) return respond({ error: 'Invalid credentials' }, 401, cors)
+      if (!user || !isSameHash(user.password_hash, `${salt}:${hash}`)) return respond({ error: 'Invalid credentials' }, 401, cors)
 
       // Clean up expired sessions for this user (housekeeping)
       const now = new Date().toISOString()
       await env.DB.prepare('DELETE FROM sessions WHERE user_id = ? AND expires_at < ?').bind(user.id, now).run()
 
-      const token = makeToken()
-      const expiresAt = new Date(Date.now() + SESSION_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString()
-      await env.DB.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').bind(token, user.id, expiresAt).run()
-      return respond({ token }, 200, cors)
+      return respond({ token: await createSession(env.DB, user.id) }, 200, cors)
     }
 
     // POST /api/logout
@@ -180,7 +205,7 @@ export default {
       const authHeader = request.headers.get('Authorization')
       if (authHeader?.startsWith('Bearer ')) {
         const token = authHeader.slice(7)
-        await env.DB.prepare('DELETE FROM sessions WHERE token = ?').bind(token).run()
+        await env.DB.prepare('DELETE FROM sessions WHERE token IN (?, ?)').bind(await hashToken(token), token).run()
       }
       return respond({ ok: true }, 200, cors)
     }
@@ -190,7 +215,8 @@ export default {
       const userId = await getUserId(env.DB, request.headers.get('Authorization'))
       if (!userId) return respond({ error: 'Unauthorized' }, 401, cors)
       const vault = await env.DB.prepare('SELECT encrypted_blob, updated_at FROM vaults WHERE user_id = ?').bind(userId).first()
-      return respond(vault ? { blob: vault.encrypted_blob, updatedAt: vault.updated_at } : { blob: null }, 200, cors)
+      // Clients only write to a server that says it checks versions.
+      return respond({ blob: vault?.encrypted_blob ?? null, updatedAt: vault?.updated_at ?? null, conditionalWrites: true }, 200, cors)
     }
 
     // PUT /api/vault
@@ -202,7 +228,7 @@ export default {
       try { body = await request.json() }
       catch { return respond({ error: 'Invalid JSON' }, 400, cors) }
 
-      const { blob } = body
+      const { blob, expectedUpdatedAt: expected } = body ?? {}
       if (!blob || typeof blob !== 'string') return respond({ error: 'Missing or invalid blob' }, 400, cors)
 
       // Enforce a reasonable size limit (5MB encrypted vault)
@@ -210,9 +236,21 @@ export default {
         return respond({ error: 'Vault blob exceeds maximum size (5MB)' }, 413, cors)
       }
 
-      const now = new Date().toISOString()
-      await env.DB.prepare('INSERT OR REPLACE INTO vaults (user_id, encrypted_blob, updated_at) VALUES (?, ?, ?)').bind(userId, blob, now).run()
-      return respond({ ok: true }, 200, cors)
+      if (!isEncryptedVault(blob)) return respond({ error: 'Not an encrypted vault' }, 400, cors)
+      // The client must name the version it is replacing, or null for a first save.
+      // Without that, a device with an old copy could erase newer changes.
+      if (expected !== null && typeof expected !== 'string') {
+        return respond({ error: 'Update the app to sync' }, 428, cors)
+      }
+
+      // One conditional statement, so of two simultaneous saves only one succeeds.
+      // Versions always increase, even within a millisecond or if the clock steps back.
+      const updatedAt = new Date(Math.max(Date.now(), expected ? (Date.parse(expected) || 0) + 1 : 0)).toISOString()
+      const result = expected === null
+        ? await env.DB.prepare('INSERT INTO vaults (user_id, encrypted_blob, updated_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO NOTHING').bind(userId, blob, updatedAt).run()
+        : await env.DB.prepare('UPDATE vaults SET encrypted_blob = ?, updated_at = ? WHERE user_id = ? AND updated_at = ?').bind(blob, updatedAt, userId, expected).run()
+      if (result.meta.changes !== 1) return respond({ error: 'The vault changed on another device' }, 409, cors)
+      return respond({ ok: true, updatedAt }, 200, cors)
     }
 
     return respond({ error: 'Not found' }, 404, cors)

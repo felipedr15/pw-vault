@@ -1,34 +1,22 @@
 import type { VaultItem } from '../types'
-import { guessIconUrl, getPasswordAge } from '../lib/utils'
+import { getPasswordAge } from '../lib/utils'
 import { primarySecret, subtitleOf, typeOf } from '../lib/entryTypes'
 
 type ItemCardProps = {
   item: VaultItem
   onOpen: (item: VaultItem) => void
-  onCopy: (value: string, label: string) => void
+  onCopy: (value: string, label: string, sensitive?: boolean) => void
   onToggleFavorite: (item: VaultItem) => void
 }
 
 export function ItemCard({ item, onOpen, onCopy, onToggleFavorite }: ItemCardProps) {
   const type = typeOf(item)
-  const faviconUrl = type.id === 'login' ? guessIconUrl(item.title, item.website) : ''
   const secret = primarySecret(item)
 
   return (
     <article className="item-card">
       <button type="button" className="item-card-left" onClick={() => onOpen(item)}>
-        {faviconUrl ? (
-          <img
-            src={faviconUrl}
-            alt=""
-            width={32}
-            height={32}
-            className="favicon-lg"
-            onError={(e) => { e.currentTarget.style.display = 'none' }}
-          />
-        ) : (
-          <span className="favicon-placeholder" aria-hidden="true">{type.id === 'login' ? item.title[0]?.toUpperCase() ?? '?' : type.icon}</span>
-        )}
+        <span className="favicon-placeholder" aria-hidden="true">{type.id === 'login' ? item.title[0]?.toUpperCase() ?? '?' : type.icon}</span>
         <span className="item-card-info">
           <strong>{item.title}</strong>
           <span className="item-subtitle">{subtitleOf(item)}</span>
@@ -46,7 +34,7 @@ export function ItemCard({ item, onOpen, onCopy, onToggleFavorite }: ItemCardPro
         )}
         {secret && (
           <button type="button" className="secondary small" aria-label={`Copy ${secret.label.toLowerCase()} of ${item.title}`}
-            onClick={() => onCopy(secret.value, secret.label)}>{type.id === 'login' ? 'PW' : 'Copy'}</button>
+            onClick={() => onCopy(secret.value, secret.label, type.sensitive)}>{type.id === 'login' ? 'PW' : 'Copy'}</button>
         )}
       </div>
     </article>

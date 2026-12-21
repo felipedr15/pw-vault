@@ -17,7 +17,21 @@ export function bytesToBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.slice().buffer
 }
 
-export async function deriveKey(masterPassword: string, salt: Uint8Array): Promise<CryptoKey> {
+export const LEGACY_ITERATIONS = 250_000
+export const STRONG_ITERATIONS = 600_000
+
+// The count is read from a file, so it is bounded: too low would weaken the key,
+// and too high would hang the app.
+export function iterationsOf(vaultBlob: string): number {
+  const { version, iterations } = JSON.parse(vaultBlob) as EncryptedBlob
+  if (!(version >= 2)) return LEGACY_ITERATIONS
+  if (!Number.isInteger(iterations) || iterations! < LEGACY_ITERATIONS || iterations! > 5_000_000) {
+    throw new Error('Unsupported vault format.')
+  }
+  return iterations!
+}
+
+export async function deriveKey(masterPassword: string, salt: Uint8Array, iterations = LEGACY_ITERATIONS): Promise<CryptoKey> {
   const encoder = new TextEncoder()
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
@@ -27,7 +41,7 @@ export async function deriveKey(masterPassword: string, salt: Uint8Array): Promi
     ['deriveKey'],
   )
   return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: salt as BufferSource, iterations: 250000, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: salt as BufferSource, iterations, hash: 'SHA-256' },
     keyMaterial,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -52,18 +66,20 @@ export async function deriveBiometricWrappingKey(secret: Uint8Array): Promise<Cr
   )
 }
 
-export async function encryptVault(masterPassword: string, payload: VaultPayload): Promise<string> {
+// At 250,000 iterations this writes the version 1 format, which every release can
+// read. Only a vault its owner has chosen to strengthen uses version 2.
+export async function encryptVault(masterPassword: string, payload: VaultPayload, iterations = LEGACY_ITERATIONS): Promise<string> {
   const encoder = new TextEncoder()
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
-  const key = await deriveKey(masterPassword, salt)
+  const key = await deriveKey(masterPassword, salt, iterations)
   const plaintext = encoder.encode(JSON.stringify(payload))
   const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plaintext)
   return JSON.stringify({
     salt: bytesToBase64(salt),
     iv: bytesToBase64(iv),
     data: bytesToBase64(new Uint8Array(encrypted)),
-    version: 1,
+    ...(iterations === LEGACY_ITERATIONS ? { version: 1 } : { version: 2, iterations }),
   })
 }
 
@@ -73,7 +89,7 @@ export async function decryptVault(masterPassword: string, vaultBlob: string): P
   const salt = base64ToBytes(parsed.salt)
   const iv = base64ToBytes(parsed.iv)
   const data = base64ToBytes(parsed.data)
-  const key = await deriveKey(masterPassword, salt)
+  const key = await deriveKey(masterPassword, salt, iterationsOf(vaultBlob))
   const decrypted = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: iv as BufferSource },
     key,
@@ -113,7 +129,7 @@ export async function createRecoveryBackup(
   if (!Array.isArray(payload.items) || payload.items.length === 0) {
     throw new Error('There are no saved entries in this vault to recover.')
   }
-  const vaultBlob = await encryptVault(newPassword, payload)
+  const vaultBlob = await encryptVault(newPassword, payload, iterationsOf(originalBlob))
   const verified = await decryptVault(newPassword, vaultBlob)
   if (JSON.stringify(verified) !== JSON.stringify(payload)) {
     throw new Error('Recovery backup verification failed.')

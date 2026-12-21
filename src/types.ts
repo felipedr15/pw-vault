@@ -42,6 +42,8 @@ export type VaultPayload = {
 
 export type EncryptedBlob = {
   salt?: string
+  // PBKDF2 iterations, from version 2. Version 1 always uses 250,000.
+  iterations?: number
   iv: string
   data: string
   version: number
@@ -72,7 +74,7 @@ export type SyncConfig = {
   username: string
 }
 
-export type ModalMode = 'view' | 'add' | 'edit' | 'change-password' | 'recovery-export' | 'generator' | null
+export type ModalMode = 'view' | 'add' | 'edit' | 'change-password' | 'recovery-export' | 'generator' | 'backup-password' | null
 
 export type BeforeInstallPromptEvent = Event & {
   prompt: () => Promise<void>

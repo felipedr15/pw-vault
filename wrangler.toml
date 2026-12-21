@@ -7,7 +7,8 @@ enabled = true
 
 [observability.logs]
 enabled = true
-invocation_logs = true
+# Request details are not logged. The Worker itself logs nothing.
+invocation_logs = false
 
 # Account ID (uncomment if needed)
 # account_id = "c2d12008eaa79cc26054336a7fe3d9c0"

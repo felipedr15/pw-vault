@@ -1,4 +1,4 @@
-import type { EntryFormData, VaultItem } from '../types.ts'
+import type { EntryFormData, VaultItem, VaultPayload } from '../types.ts'
 
 export const VAULT_SCHEMA = 2
 
@@ -166,7 +166,6 @@ const text = (value: unknown) => (typeof value === 'string' ? value : value == n
 export function normalizeItem(raw: VaultItem): VaultItem {
   const item: VaultItem = {
     ...raw,
-    id: raw.id || crypto.randomUUID(),
     title: text(raw.title), username: text(raw.username), password: text(raw.password),
     website: text(raw.website), notes: text(raw.notes),
     tags: Array.isArray(raw.tags) ? raw.tags : [],
@@ -176,6 +175,20 @@ export function normalizeItem(raw: VaultItem): VaultItem {
   }
   if (raw.attachments !== undefined && !Array.isArray(raw.attachments)) item.attachments = []
   return item
+}
+
+// Entries need unique IDs to be edited and merged. A missing or repeated one is
+// replaced the same way on every load, so no entry hides behind another.
+export function readItems(payload: VaultPayload): VaultItem[] {
+  const seen = new Set<string>()
+  return (Array.isArray(payload.items) ? payload.items : []).map((raw, index) => {
+    const item = normalizeItem(raw)
+    const base = item.id || `entry-${index + 1}`
+    let id = base
+    for (let n = 2; seen.has(id); n += 1) id = `${base}~${n}`
+    seen.add(id)
+    return { ...item, id }
+  })
 }
 
 export function toFormData(item?: VaultItem, type = 'login'): EntryFormData {
@@ -205,6 +218,12 @@ export function applyForm(existing: VaultItem | undefined, form: EntryFormData, 
       ? now
       : existing.passwordUpdatedAt ?? existing.updatedAt,
     updatedAt: now,
+  }
+  // An optional property the entry never had, still at its default, is not a
+  // change. Writing it would look like an edit when merging with another device.
+  const unset = { type: form.type === 'login', favorite: !form.favorite, fields: Object.keys(fields).length === 0, attachments: form.attachments.length === 0 }
+  for (const [key, isDefault] of Object.entries(unset) as [keyof typeof unset, boolean][]) {
+    if (existing && existing[key] === undefined && isDefault) delete next[key]
   }
   if (next.createdAt === undefined) delete next.createdAt
   return next

@@ -6,11 +6,26 @@ Please report a suspected vulnerability privately through GitHub's **Report a vu
 
 ## Design
 
-- **Vault:** AES-256-GCM with a random salt and IV for every save. The key comes from the master password through PBKDF2-SHA-256.
+- **Vault:** AES-256-GCM with a random salt and IV for every save. The key comes from the master password through PBKDF2-SHA-256, with 250,000 iterations by default. A vault can be raised to 600,000. After that, only app versions that support it can open the vault.
 - **Passkey unlock:** the WebAuthn PRF output is run through HKDF to make a key that wraps the master password.
-- **Attachments:** each file has its own random AES-256-GCM key, kept only inside the encrypted vault. The ciphertext is stored in IndexedDB, bound to the file's ID, and checked against a SHA-256 hash when opened.
-- **Sync:** only the encrypted vault leaves the device. Attachments are not synchronized.
-- **Randomness:** Web Crypto only.
+- **Attachments:** see [docs/ATTACHMENTS.md](docs/ATTACHMENTS.md).
+- **Randomness:** Web Crypto only, with rejection sampling.
+- **Network:** the page makes no request except to its own site and the sync server. A content security policy enforces this. There are no outside icons, fonts, scripts or analytics.
+- **Logging:** the app and the Worker log nothing. A lint rule and a test keep it that way.
+
+## Sync
+
+- Only the encrypted vault is uploaded. The server refuses anything that is not in the encrypted format.
+- A save must name the version it replaces. If another device saved first, the server refuses and the app merges, then tries again.
+- Merging is three-way, against the last version both sides shared. An entry disappears only if one side deleted it and the other left it alone. If both sides changed the same value, both versions are kept.
+- A sync that would delete more than half of the vault asks first.
+- A vault with a different master password never replaces the cloud copy.
+- The app keeps an encrypted copy of the vault from before sync last changed it.
+- Session tokens are stored hashed. Disconnecting ends the session on the server.
+
+## Sensitive actions
+
+Showing or copying BitLocker keys, MFA recovery codes, API secrets, backup passwords and signing key passwords needs the master password or passkey again if the last sign-in was more than two minutes ago. So do editing those entries, exporting, downloading files, setting up a passkey and connecting sync.
 
 ## BitLocker keys
 

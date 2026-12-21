@@ -1,4 +1,5 @@
-import type { AttachmentMeta, PreparedAttachment } from '../types.ts'
+import type { AttachmentMeta, PreparedAttachment, VaultItem } from '../types.ts'
+import { stable } from './merge.ts'
 import { base64ToBytes, bytesToBase64, bytesToBuffer } from './crypto.ts'
 import { decryptAttachment } from './attachments.ts'
 
@@ -56,4 +57,11 @@ export async function readAttachments(
     } catch { missing.push(meta) }
   }
   return { files, missing }
+}
+
+// How a backup compares with the vault on screen.
+export function compareBackup(backup: VaultItem[], current: VaultItem[]) {
+  const byId = new Map(backup.map((item) => [item.id, stable(item)]))
+  const missing = current.filter((item) => !byId.has(item.id)).length
+  return { missing, different: current.filter((item) => byId.has(item.id) && byId.get(item.id) !== stable(item)).length }
 }

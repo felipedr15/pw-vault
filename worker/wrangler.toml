@@ -7,7 +7,8 @@ enabled = true
 
 [observability.logs]
 enabled = true
-invocation_logs = true
+# Request details are not logged. The Worker itself logs nothing.
+invocation_logs = false
 
 [vars]
 ALLOWED_ORIGIN = "https://vault.mdlo.dev"

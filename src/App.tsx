@@ -3,18 +3,23 @@ import type { ChangeEvent } from 'react'
 import './App.css'
 
 import type { AttachmentMeta, BeforeInstallPromptEvent, EntryFormData, ModalMode, PreparedAttachment, SortOrder, SyncConfig, VaultItem, VaultPayload } from './types'
-import { PRE_UPGRADE_KEY, STORAGE_KEY, SYNC_KEY, WEBAUTHN_KEY, isPhone } from './lib/constants'
-import { decryptVault, encryptVault } from './lib/crypto'
+import { LAST_BACKUP_KEY, STORAGE_KEY, SYNC_KEY, WEBAUTHN_KEY, isPhone } from './lib/constants'
+import { decryptVault } from './lib/crypto'
+import { VaultSession } from './lib/vaultSession'
+import type { SyncResult } from './lib/vaultSession'
+import { signIn, signOut, syncApi } from './lib/syncApi'
+import { applyEdit } from './lib/merge'
 import { isWebAuthnAvailable, registerWebAuthn, unlockMasterPasswordWithWebAuthn } from './lib/webauthn'
 import { copyToClipboard, lazyLoadXLSX, saveAs } from './lib/utils'
 import { countReplaced, mergeRestoredItems } from './lib/restore'
-import { VAULT_SCHEMA, applyForm, normalizeItem, toFormData } from './lib/entryTypes'
+import { applyForm, readItems, toFormData, typeOf } from './lib/entryTypes'
 import { countBy, filterItems } from './lib/filter'
 import { reuseGroups } from './lib/reuse'
 import { itemsFromGrid, mergeImportedItems } from './lib/importRows'
 import { attachmentsOf, decryptAttachment } from './lib/attachments'
 import { deleteFiles, loadFile, saveFiles } from './lib/attachmentStore'
-import { addAttachments, makeBackup, parseBackup, readAttachments } from './lib/backup'
+import { addAttachments, compareBackup, makeBackup, parseBackup, readAttachments } from './lib/backup'
+import type { BackupFile } from './lib/backup'
 import { useTheme } from './hooks/useTheme'
 import { useAutoLock } from './hooks/useAutoLock'
 
@@ -29,16 +34,29 @@ import { Modal } from './components/Modal'
 import { ChangePasswordForm } from './components/ChangePasswordForm'
 import { Generator } from './components/Generator'
 import { RecoveryExportForm } from './components/RecoveryExportForm'
+import { ReauthForm } from './components/ReauthForm'
+import { BackupPasswordForm } from './components/BackupPasswordForm'
 
-const readItems = (payload: VaultPayload) => (payload.items ?? []).map(normalizeItem)
+// Sensitive actions ask for the password or passkey again after this long.
+const FRESH_MS = 2 * 60_000
+
+const SYNC_MESSAGES: Record<Exclude<SyncResult['status'], 'synced' | 'confirm-deletes'>, string> = {
+  unsupported: 'Sync is paused: the server needs an update before it can save safely. Your entries are on this device.',
+  'signed-out': 'Sync is signed out. Disconnect, then connect again.',
+  'password-mismatch': 'The cloud copy uses a different master password, so nothing was synced. If you changed it on another device, change it here to match.',
+  'newer-version': 'The cloud copy was saved by a newer version of the app. Reload to update.',
+  error: 'Sync failed. Your entries are safe on this device.',
+}
+
+type OpenBackup = { purpose: 'restore' | 'check'; filename: string; backup: BackupFile }
+
+const accountOf = (config: SyncConfig) => `${config.workerUrl}|${config.username}`
+const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback)
 
 function App() {
-  const [masterPassword, setMasterPassword] = useState('')
+  const [session, setSession] = useState<VaultSession | null>(null)
   const [unlockError, setUnlockError] = useState('')
-  const [isLocked, setIsLocked] = useState(true)
   const [items, setItems] = useState<VaultItem[]>([])
-  // Top-level vault properties this version does not know, kept for the next save.
-  const [envelope, setEnvelope] = useState<Partial<VaultPayload>>({})
   const [query, setQuery] = useState('')
   const [lockMinutes, setLockMinutes] = useState(isPhone ? 3 : 15)
   const [toast, setToast] = useState('')
@@ -51,6 +69,7 @@ function App() {
   const [selectedItem, setSelectedItem] = useState<VaultItem | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draftPassword, setDraftPassword] = useState('')
+  const [openBackup, setOpenBackup] = useState<OpenBackup | null>(null)
   const [syncConfig, setSyncConfig] = useState<SyncConfig | null>(() => {
     try {
       const stored = localStorage.getItem(SYNC_KEY)
@@ -58,266 +77,148 @@ function App() {
     } catch { return null }
   })
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle')
+  const [syncMessage, setSyncMessage] = useState('')
   const [syncOpen, setSyncOpen] = useState(false)
   const [syncError, setSyncError] = useState('')
-  const syncConfigRef = useRef<SyncConfig | null>(null)
-  syncConfigRef.current = syncConfig
   const fileInputRef = useRef<HTMLInputElement>(null)
   const backupFileRef = useRef<HTMLInputElement>(null)
+  const backupPurpose = useRef<OpenBackup['purpose']>('restore')
   const [hasVault, setHasVault] = useState(() => Boolean(localStorage.getItem(STORAGE_KEY)))
+  const lastAuth = useRef(0)
+  const [reauth, setReauth] = useState<{ done: (ok: boolean) => void } | null>(null)
 
   const { theme, toggleTheme } = useTheme()
+  const isLocked = session === null
 
   // ── Lock & Unlock ──
 
   const lockNow = useCallback(() => {
-    setIsLocked(true)
-    setMasterPassword('')
+    session?.close()
+    reauth?.done(false)
+    lastAuth.current = 0
+    setSession(null)
+    setReauth(null)
     setItems([])
-    setEnvelope({})
     setEditingId(null)
     setDraftPassword('')
+    setOpenBackup(null)
     setQuery('')
     setImportStatus('')
     setSyncStatus('idle')
+    setSyncMessage('')
+    setSyncOpen(false)
     setModalMode(null)
     setSelectedItem(null)
     setSelectedCategory('all')
-  }, [])
+  }, [session, reauth])
 
   useAutoLock(isLocked, lockMinutes, lockNow)
 
-  const requestLock = useCallback(() => {
-    lockNow()
-  }, [lockNow])
-
-  // ── Sync Logic ──
-
-  const syncPush = useCallback(async (config: SyncConfig) => {
-    const blob = localStorage.getItem(STORAGE_KEY)
-    if (!blob) return
-    setSyncStatus('syncing')
-    try {
-      const res = await fetch(`${config.workerUrl}/api/vault`, {
-        method: 'PUT',
-        headers: { Authorization: `Bearer ${config.token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ blob }),
+  // Resolves to true at once after a recent sign-in, otherwise asks for one.
+  const confirmUser = (): Promise<boolean> => {
+    if (Date.now() - lastAuth.current < FRESH_MS) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      setReauth({
+        done: (ok) => {
+          if (ok) lastAuth.current = Date.now()
+          setReauth(null)
+          resolve(ok)
+        },
       })
-      setSyncStatus(res.ok ? 'synced' : 'error')
-    } catch { setSyncStatus('error') }
-  }, [])
+    })
+  }
 
-  const syncPushRef = useRef(syncPush)
-  syncPushRef.current = syncPush
+  // ── Sync ──
 
-  const syncMergeAndApply = useCallback(async (
-    config: SyncConfig,
-    password: string,
-    localItems: VaultItem[],
-  ): Promise<VaultItem[]> => {
+  const runSync = async (vault: VaultSession, config: SyncConfig, deletes: 'ask' | 'apply' | 'undo' = 'ask'): Promise<SyncResult['status']> => {
     setSyncStatus('syncing')
-    try {
-      const res = await fetch(`${config.workerUrl}/api/vault`, {
-        headers: { Authorization: `Bearer ${config.token}` },
-      })
-      if (!res.ok) { setSyncStatus('error'); return localItems }
-      const { blob: serverBlob } = (await res.json()) as { blob: string | null }
-      if (!serverBlob) { await syncPush(config); return localItems }
-      const serverPayload = await decryptVault(password, serverBlob)
-      const serverItems = readItems(serverPayload)
-      const byId = new Map(localItems.map((i) => [i.id, i]))
-      let changed = false
-      for (const si of serverItems) {
-        const local = byId.get(si.id)
-        if (!local || new Date(si.updatedAt) > new Date(local.updatedAt)) {
-          byId.set(si.id, si)
-          changed = true
-        }
-      }
-      const merged = Array.from(byId.values())
-      if (changed) {
-        const mergedBlob = await encryptVault(password, { items: merged })
-        localStorage.setItem(STORAGE_KEY, mergedBlob)
-        await syncPush(config)
-      }
-      setSyncStatus('synced')
-      return merged
-    } catch { setSyncStatus('error'); return localItems }
-  }, [syncPush])
+    const result = await vault.sync(syncApi(config), accountOf(config), deletes).catch(() => ({ status: 'error' }) as const)
+    if (vault.closed) return result.status
+    setItems(vault.items)
+    if (result.status === 'confirm-deletes') {
+      const apply = window.confirm(`Syncing would delete ${result.count} entries, more than half of this vault. Press OK to delete them everywhere, or Cancel to keep them.`)
+      return runSync(vault, config, apply ? 'apply' : 'undo')
+    }
+    setSyncStatus(result.status === 'synced' ? 'synced' : 'error')
+    setSyncMessage(result.status === 'synced' ? '' : SYNC_MESSAGES[result.status])
+    if (result.status === 'synced' && result.conflicts) {
+      setImportStatus(`${result.conflicts} entries were changed on two devices. Both versions are kept: search for “conflict copy”.`)
+    }
+    return result.status
+  }
 
-  const removeSyncConfig = useCallback(() => {
+  // The only way entries change: the session applies `change` to the latest data.
+  const save = async (change: (items: VaultItem[]) => VaultItem[]) => {
+    if (!session) throw new Error('The vault is locked.')
+    await session.update(change)
+    if (session.closed) return
+    setItems(session.items)
+    if (syncConfig) void runSync(session, syncConfig)
+  }
+
+  const disconnectSync = () => {
+    if (syncConfig) void signOut(syncConfig).catch(() => {})
     localStorage.removeItem(SYNC_KEY)
     setSyncConfig(null)
     setSyncStatus('idle')
-  }, [])
-
-  const pullCloudVault = useCallback(async (config: SyncConfig, password: string): Promise<VaultItem[] | null> => {
-    try {
-      const res = await fetch(`${config.workerUrl}/api/vault`, {
-        headers: { Authorization: `Bearer ${config.token}` },
-      })
-      if (!res.ok) return null
-      const { blob: serverBlob } = (await res.json()) as { blob: string | null }
-      if (!serverBlob) return null
-      const payload = await decryptVault(password, serverBlob)
-      const cloudItems = readItems(payload)
-      // Store the cloud blob locally so the vault persists
-      localStorage.setItem(STORAGE_KEY, serverBlob)
-      setHasVault(true)
-      return cloudItems
-    } catch {
-      return null
-    }
-  }, [])
+    setSyncMessage('')
+  }
 
   const handleSyncSubmit = async (url: string, username: string, password: string, isRegistering: boolean) => {
     setSyncError('')
+    if (!session || !(await confirmUser())) return
     try {
-      const endpoint = isRegistering ? '/api/register' : '/api/login'
-      const res = await fetch(`${url}${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password }),
-      })
-      const data = (await res.json()) as { token?: string; error?: string }
-      if (!res.ok) { setSyncError(data.error ?? 'Connection failed'); return }
-      const newConfig: SyncConfig = { workerUrl: url, token: data.token!, username }
-      localStorage.setItem(SYNC_KEY, JSON.stringify(newConfig))
-      setSyncConfig(newConfig)
+      const config = await signIn(url, username, password, isRegistering)
+      localStorage.setItem(SYNC_KEY, JSON.stringify(config))
+      setSyncConfig(config)
       setSyncOpen(false)
-      if (!isLocked && masterPassword) {
-        const localBlob = localStorage.getItem(STORAGE_KEY)
-        if (!localBlob || items.length === 0) {
-          // No local vault — pull everything from the cloud
-          setSyncStatus('syncing')
-          const cloudItems = await pullCloudVault(newConfig, masterPassword)
-          if (cloudItems && cloudItems.length > 0) {
-            setItems(cloudItems)
-            setSyncStatus('synced')
-            setImportStatus(`Restored ${cloudItems.length} entries.`)
-          } else {
-            setSyncStatus(cloudItems === null ? 'error' : 'synced')
-          }
-        } else {
-          const merged = await syncMergeAndApply(newConfig, masterPassword, items)
-          setItems(merged)
-        }
-      }
       setToast(`Sync ${isRegistering ? 'enabled' : 'connected'}`)
-    } catch {
-      setSyncError('Could not reach the Worker URL. Double-check it and try again.')
+      await runSync(session, config)
+    } catch (error) {
+      setSyncError(error instanceof TypeError ? 'Could not reach that server. Check the address and try again.' : messageOf(error, 'Connection failed.'))
     }
   }
 
   // ── Vault Operations ──
 
-  const persistItems = useCallback(
-    async (nextItems: VaultItem[]) => {
-      if (typeof envelope.schema === 'number' && envelope.schema > VAULT_SCHEMA) {
-        throw new Error('This vault was saved by a newer version of the app. Reload to update before editing.')
-      }
-      const next = { ...envelope, schema: VAULT_SCHEMA, items: nextItems }
-      const blob = await encryptVault(masterPassword, next)
-      // The first save in the new format keeps the encrypted original beside it.
-      const original = localStorage.getItem(STORAGE_KEY)
-      if (original && envelope.schema === undefined && items.length > 0 && !localStorage.getItem(PRE_UPGRADE_KEY)) {
-        localStorage.setItem(PRE_UPGRADE_KEY, original)
-      }
-      localStorage.setItem(STORAGE_KEY, blob)
-      setEnvelope(next)
-      setItems(nextItems)
-      const config = syncConfigRef.current
-      if (config) syncPushRef.current(config)
-    },
-    [masterPassword, envelope, items.length],
-  )
-
-  const handleCreateVault = async (password: string) => {
-    const blob = await encryptVault(password, { items: [] })
-    localStorage.setItem(STORAGE_KEY, blob)
+  const startSession = (vault: VaultSession) => {
+    lastAuth.current = Date.now()
+    setSession(vault)
+    setItems(vault.items)
     setHasVault(true)
-    setMasterPassword(password)
-    setItems([])
-    setEnvelope({})
-    setIsLocked(false)
     setUnlockError('')
   }
 
-  const handleUnlock = async (password: string) => {
+  const handleCreateVault = async (password: string) => {
+    try { startSession(await VaultSession.create(localStorage, password)) }
+    catch (error) { setUnlockError(messageOf(error, 'Could not create the vault.')) }
+  }
+
+  const unlockWith = async (password: string): Promise<boolean> => {
     try {
-      const blob = localStorage.getItem(STORAGE_KEY)
-      // If no local vault but sync is configured, try pulling from cloud
-      if (!blob) {
-        const config = syncConfigRef.current
-        if (config) {
-          const cloudItems = await pullCloudVault(config, password)
-          if (cloudItems) {
-            setMasterPassword(password)
-            setItems(cloudItems)
-            setIsLocked(false)
-            setUnlockError('')
-            setSyncStatus('synced')
-            setImportStatus(`Restored ${cloudItems.length} entries from cloud.`)
-            return
-          }
-        }
-        setUnlockError('Could not unlock vault.')
-        return
+      if (localStorage.getItem(STORAGE_KEY)) {
+        const vault = await VaultSession.open(localStorage, password)
+        startSession(vault)
+        if (syncConfig) void runSync(vault, syncConfig)
+        return true
       }
-      const payload = await decryptVault(password, blob)
-      const localItems = readItems(payload)
-      setMasterPassword(password)
-      setItems(localItems)
-      setEnvelope(payload)
-      setIsLocked(false)
-      setUnlockError('')
-      const config = syncConfigRef.current
-      if (config) {
-        syncMergeAndApply(config, password, localItems).then((merged) => {
-          if (merged !== localItems) setItems(merged)
-        })
+      // No vault on this device, but sync is set up: start from the cloud copy.
+      const vault = syncConfig && await VaultSession.fromCloud(localStorage, password, syncApi(syncConfig), accountOf(syncConfig))
+      if (vault) {
+        startSession(vault)
+        setSyncStatus('synced')
+        setImportStatus(`Restored ${vault.items.length} entries from cloud.`)
+        return true
       }
-    } catch { setUnlockError('Could not unlock vault.') }
+    } catch { /* a wrong password and a damaged vault look the same */ }
+    setUnlockError('Could not unlock vault.')
+    return false
   }
 
   const handleUnlockBiometric = async () => {
-    try {
-      const unlockedPassword = await unlockMasterPasswordWithWebAuthn()
-      if (!unlockedPassword) { setUnlockError('Biometric authentication failed.'); return }
-      const blob = localStorage.getItem(STORAGE_KEY)
-      // If no local vault but sync is configured, try pulling from cloud
-      if (!blob) {
-        const config = syncConfigRef.current
-        if (config) {
-          const cloudItems = await pullCloudVault(config, unlockedPassword)
-          if (cloudItems) {
-            setMasterPassword(unlockedPassword)
-            setItems(cloudItems)
-            setIsLocked(false)
-            setUnlockError('')
-            setSyncStatus('synced')
-            setToast('Unlocked with biometric — restored from cloud')
-            return
-          }
-        }
-        setUnlockError('Could not unlock vault.')
-        return
-      }
-      const payload = await decryptVault(unlockedPassword, blob)
-      const localItems = readItems(payload)
-      setMasterPassword(unlockedPassword)
-      setItems(localItems)
-      setEnvelope(payload)
-      setIsLocked(false)
-      setUnlockError('')
-      setToast('Unlocked with biometric')
-      const config = syncConfigRef.current
-      if (config) {
-        syncMergeAndApply(config, unlockedPassword, localItems).then((merged) => {
-          if (merged !== localItems) setItems(merged)
-        })
-      }
-    } catch { setUnlockError('Biometric authentication failed.') }
+    const password = await unlockMasterPasswordWithWebAuthn()
+    if (!password) { setUnlockError('Biometric authentication failed.'); return }
+    if (await unlockWith(password)) setToast('Unlocked with biometric')
   }
 
   // ── Entry CRUD ──
@@ -327,10 +228,19 @@ function App() {
     setSelectedItem(null)
     setEditingId(null)
     setDraftPassword('')
+    setOpenBackup(null)
   }, [])
 
+  // A conflict copy can share a file with its original, so only unused ones go.
+  const dropUnusedFiles = async (candidates: AttachmentMeta[] = []) => {
+    if (!session || session.closed) return
+    const used = new Set(attachmentsOf(session.items).map((a) => a.id))
+    await deleteFiles(candidates.map((a) => a.id).filter((id) => !used.has(id))).catch(() => {})
+  }
+
   const handleSaveEntry = async (formData: EntryFormData, newFiles: PreparedAttachment[]) => {
-    const existing = editingId ? items.find((item) => item.id === editingId) : undefined
+    // The entry as it was when the form opened, so a change made elsewhere since then is merged.
+    const existing = (editingId && selectedItem) || undefined
     if (!existing) {
       const duplicate = items.find(
         (item) =>
@@ -343,13 +253,12 @@ function App() {
     // Files first: an entry must never point to a file that was not stored.
     await saveFiles(newFiles)
     try {
-      await persistItems(existing ? items.map((item) => (item.id === existing.id ? saved : item)) : [saved, ...items])
+      await save((current) => (existing ? applyEdit(current, existing, saved) : [saved, ...current]))
     } catch (error) {
-      await deleteFiles(newFiles.map((f) => f.meta.id))
+      await deleteFiles(newFiles.map((f) => f.meta.id)).catch(() => {})
       throw error
     }
-    const kept = new Set(formData.attachments.map((a) => a.id))
-    await deleteFiles((existing?.attachments ?? []).filter((a) => !kept.has(a.id)).map((a) => a.id)).catch(() => {})
+    await dropUnusedFiles(existing?.attachments)
     closeModal()
     setToast(existing ? 'Entry updated' : 'Entry saved')
   }
@@ -357,24 +266,25 @@ function App() {
   const deleteEntry = async (id: string, title: string) => {
     if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return
     const removed = items.find((item) => item.id === id)
-    try { await persistItems(items.filter((item) => item.id !== id)) }
-    catch { setToast('Could not delete. Nothing was changed.'); return }
-    await deleteFiles((removed?.attachments ?? []).map((a) => a.id)).catch(() => {})
+    try { await save((current) => current.filter((item) => item.id !== id)) }
+    catch (error) { setToast(messageOf(error, 'Could not delete. Nothing was changed.')); return }
+    await dropUnusedFiles(removed?.attachments)
     closeModal()
     setToast('Entry deleted')
   }
 
   const toggleFavorite = async (item: VaultItem) => {
-    // Keeps the date the password last changed, because saving moves updatedAt.
-    const next = {
-      ...item, favorite: !item.favorite,
-      passwordUpdatedAt: item.passwordUpdatedAt ?? item.updatedAt, updatedAt: new Date().toISOString(),
-    }
-    try { await persistItems(items.map((i) => (i.id === item.id ? next : i))) }
-    catch { setToast('Could not save.') }
+    const change = (current: VaultItem): VaultItem => ({
+      ...current, favorite: !item.favorite,
+      // Keeps the date the password last changed, because saving moves updatedAt.
+      passwordUpdatedAt: current.passwordUpdatedAt ?? current.updatedAt, updatedAt: new Date().toISOString(),
+    })
+    try { await save((current) => current.map((i) => (i.id === item.id ? change(i) : i))) }
+    catch (error) { setToast(messageOf(error, 'Could not save.')) }
   }
 
   const downloadAttachment = async (file: AttachmentMeta) => {
+    if (!(await confirmUser())) return
     try {
       const data = await loadFile(file.id)
       if (!data) { setToast('This file is not on this device. Restore it from a backup.'); return }
@@ -398,7 +308,9 @@ function App() {
     setModalMode('view')
   }
 
-  const startEditEntry = (item: VaultItem) => {
+  const startEditEntry = async (item: VaultItem) => {
+    // The form can show every secret of the entry.
+    if (typeOf(item).sensitive && !(await confirmUser())) return
     setSelectedItem(item)
     setEditingId(item.id)
     setModalMode('edit')
@@ -406,110 +318,135 @@ function App() {
 
   // ── Clipboard ──
 
-  const copyText = async (value: string, label = 'Copied') => {
-    const success = await copyToClipboard(value)
-    if (success) {
-      setToast(`${label} — clears in 30s`)
-    } else {
-      window.alert('Clipboard access failed. Use a secure HTTPS context.')
-    }
+  const copyText = async (value: string, label: string, sensitive = false) => {
+    if (sensitive && !(await confirmUser())) return
+    setToast(await copyToClipboard(value) ? `${label} copied — clears in 30s` : 'Could not copy. Clipboard access was refused.')
   }
 
   // ── Import / Export ──
 
   const handleExcelImport = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
+    const input = event.target
+    const file = input.files?.[0]
     if (!file) return
     try {
       const { read, utils } = await lazyLoadXLSX()
-      const buffer = await file.arrayBuffer()
-      const workbook = read(buffer)
-      const importedAllSheets = workbook.SheetNames.flatMap((name) =>
+      const workbook = read(await file.arrayBuffer())
+      const rows = workbook.SheetNames.flatMap((name) =>
         itemsFromGrid(utils.sheet_to_json<unknown[]>(workbook.Sheets[name], { header: 1, defval: '' })))
-      if (importedAllSheets.length === 0) {
+      if (rows.length === 0) {
         setImportStatus('No rows with password data were found. Check that a sheet has Password and Username columns.')
-        return
+      } else {
+        const { added, skipped } = mergeImportedItems(items, rows)
+        await save((current) => mergeImportedItems(current, rows).items)
+        setImportStatus(`Imported ${added} entries from ${file.name}.${skipped ? ` Skipped ${skipped} already in the vault.` : ''}`)
+        setToast('Import complete')
       }
-      const merged = mergeImportedItems(items, importedAllSheets)
-      await persistItems(merged.items)
-      setImportStatus(`Imported ${merged.added} entries from ${file.name}.${merged.skipped ? ` Skipped ${merged.skipped} already in the vault.` : ''}`)
-      setToast('Import complete')
     } catch { setImportStatus('Import failed: unsupported or corrupted file.') }
-    finally { event.target.value = '' }
+    input.value = ''
   }
 
   const exportVault = async () => {
-    const vaultBlob = localStorage.getItem(STORAGE_KEY)
-    if (!vaultBlob) { setImportStatus('No vault data found to export.'); return }
-    const { backup, missing } = await addAttachments(makeBackup(vaultBlob), attachmentsOf(items), loadFile)
-    if (missing.length && !window.confirm(`${missing.length} attached file(s) are missing or damaged and will not be in this backup: ${missing.join(', ')}. Continue?`)) return
-    saveAs(JSON.stringify(backup, null, 2), `vault-encrypted-backup-${backup.exportedAt}.json`, 'application/json')
-    setToast('Encrypted backup downloaded')
+    if (!session || !(await confirmUser())) return
+    try {
+      const { backup, missing } = await addAttachments(makeBackup(await session.verifiedBlob()), attachmentsOf(session.items), loadFile)
+      if (missing.length && !window.confirm(`${missing.length} attached file(s) are missing or damaged and will not be in this backup: ${missing.join(', ')}. Continue?`)) return
+      saveAs(JSON.stringify(backup, null, 2), `vault-encrypted-backup-${backup.exportedAt}.json`, 'application/json')
+      localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString())
+      setToast('Encrypted backup downloaded')
+    } catch { setImportStatus('Export failed: the stored vault could not be verified.') }
   }
 
-  const handleVaultImport = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
+  const finishRestore = async (backup: BackupFile, payload: VaultPayload) => {
+    if (!Array.isArray(payload.items)) throw new Error('Invalid backup file format.')
+    const restored = readItems(payload)
+    const replaced = countReplaced(items, restored)
+    if (replaced && !window.confirm(`${replaced} existing entries differ from this backup and will be replaced by the backup's version. Continue?`)) return
+    const { files, missing } = await readAttachments(backup, attachmentsOf(restored))
+    await saveFiles(files)
+    await save((current) => mergeRestoredItems(current, restored))
+    const onDevice = await Promise.all(missing.map((m) => loadFile(m.id)))
+    const lost = onDevice.filter((data) => !data).length
+    setImportStatus(`Restored ${restored.length} entries.${files.length ? ` Restored ${files.length} files.` : ''}${lost ? ` ${lost} attached files are not in this backup.` : ''}`)
+    setToast('Restore complete')
+  }
+
+  // Opens the backup and every file in it, and changes nothing.
+  const finishCheck = async (backup: BackupFile, payload: VaultPayload) => {
+    if (!Array.isArray(payload.items)) throw new Error('Invalid backup file format.')
+    const inside = readItems(payload)
+    const { files, missing } = await readAttachments(backup, attachmentsOf(inside))
+    const { missing: absent, different } = compareBackup(inside, items)
+    setImportStatus([
+      `This backup from ${backup.exportedAt} opens and holds ${inside.length} entries${files.length ? ` and ${files.length} files` : ''}.`,
+      missing.length ? `${missing.length} files are missing or damaged in it.` : '',
+      absent || different
+        ? `Compared with this vault, ${absent} entries are missing and ${different} differ. Export a new one to cover them.`
+        : 'It covers everything in this vault.',
+    ].filter(Boolean).join(' '))
+  }
+
+  const handleBackupFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.target
+    const file = input.files?.[0]
+    const purpose = backupPurpose.current
+    if (!file || !session) return
     try {
       const backup = parseBackup(await file.text())
-      const payload = await decryptVault(masterPassword, backup.vaultBlob)
-      if (!Array.isArray(payload.items)) { setImportStatus('Invalid backup file format.'); return }
-      const restoredItems = readItems(payload)
-      const replaced = countReplaced(items, restoredItems)
-      if (replaced && !window.confirm(`${replaced} existing entries differ from this backup and will be replaced by the backup's version. Continue?`)) return
-      const { files, missing } = await readAttachments(backup, attachmentsOf(restoredItems))
-      await saveFiles(files)
-      await persistItems(mergeRestoredItems(items, restoredItems))
-      const onDevice = await Promise.all(missing.map((m) => loadFile(m.id)))
-      const lost = onDevice.filter((data) => !data).length
-      setImportStatus(`Restored ${restoredItems.length} entries.${files.length ? ` Restored ${files.length} files.` : ''}${lost ? ` ${lost} attached files are not in this backup.` : ''}`)
-      setToast('Restore complete')
-    } catch { setImportStatus('Restore failed: invalid, corrupted, or wrong-password backup file.') }
-    finally { event.target.value = '' }
+      const payload = await session.decrypt(backup.vaultBlob).catch(() => null)
+      if (payload) await (purpose === 'restore' ? finishRestore : finishCheck)(backup, payload)
+      else {
+        setOpenBackup({ purpose, filename: file.name, backup })
+        setModalMode('backup-password')
+      }
+    } catch (error) { setImportStatus(`${purpose === 'restore' ? 'Restore' : 'Check'} failed: ${messageOf(error, 'invalid or corrupted backup file.')}`) }
+    input.value = ''
   }
 
-  // ── Biometric ──
+  const openWithPassword = async (password: string): Promise<string | null> => {
+    if (!openBackup) return null
+    const payload = await decryptVault(password, openBackup.backup.vaultBlob).catch(() => null)
+    if (!payload) return 'Wrong password, or the backup is damaged.'
+    try { await (openBackup.purpose === 'restore' ? finishRestore : finishCheck)(openBackup.backup, payload) }
+    catch (error) { return messageOf(error, 'Could not use this backup.') }
+    closeModal()
+    return null
+  }
+
+  const pickBackup = (purpose: OpenBackup['purpose']) => {
+    backupPurpose.current = purpose
+    backupFileRef.current?.click()
+  }
+
+  // ── Passkey and master password ──
 
   const handleRegisterBiometric = async () => {
-    try {
-      const success = await registerWebAuthn('Password Vault User', masterPassword)
-      if (success) { setWebauthnAvailable(true); setToast('Biometric registered') }
-      else setToast('Biometric unlock requires a browser and device that support passkey PRF.')
-    } catch { setToast('Biometric registration failed.') }
+    if (!session || !(await confirmUser())) return
+    const success = await session.wrapPassword((password) => registerWebAuthn('Password Vault User', password)).catch(() => false)
+    if (success) { setWebauthnAvailable(true); setToast('Biometric registered') }
+    else setToast('Biometric unlock requires a browser and device that support passkey PRF.')
   }
 
-  // ── Change Master Password ──
-
   const handleChangePassword = async (currentPassword: string, newPassword: string): Promise<{ success: boolean; error?: string }> => {
-    try {
-      // Verify current password by attempting decryption
-      const blob = localStorage.getItem(STORAGE_KEY)
-      if (!blob) return { success: false, error: 'No vault found.' }
-      const payload = await decryptVault(currentPassword, blob)
-
-      // Re-encrypt with new password
-      const newBlob = await encryptVault(newPassword, payload)
-      localStorage.setItem(STORAGE_KEY, newBlob)
-
-      // Update in-memory master password
-      setMasterPassword(newPassword)
-
-      // Invalidate biometric credential (user must re-register with new password)
-      localStorage.removeItem(WEBAUTHN_KEY)
-      setWebauthnAvailable(false)
-
-      // Push re-encrypted vault to sync if configured
-      const config = syncConfigRef.current
-      if (config) {
-        syncPushRef.current(config)
+    if (!session?.verify(currentPassword)) return { success: false, error: 'Current password is incorrect.' }
+    if (syncConfig) {
+      // Changing it while the cloud holds unseen changes would lock this device out
+      // of them. A mismatch is fine: this may be the change that fixes it.
+      const status = await runSync(session, syncConfig)
+      if (status === 'error' || status === 'signed-out' || status === 'newer-version') {
+        return { success: false, error: 'Sync must work first, so that your devices stay together. Fix the connection or disconnect sync, then try again.' }
       }
-
-      closeModal()
-      setToast('Master password changed')
-      return { success: true }
-    } catch {
-      return { success: false, error: 'Current password is incorrect.' }
     }
+    try { await session.reencrypt(newPassword) }
+    catch (error) { return { success: false, error: messageOf(error, 'Could not change the password. Nothing was changed.') } }
+    // The passkey wraps the old password, so it can no longer open this vault.
+    localStorage.removeItem(WEBAUTHN_KEY)
+    setWebauthnAvailable(false)
+    lastAuth.current = Date.now()
+    if (syncConfig) void runSync(session, syncConfig)
+    closeModal()
+    setToast('Master password changed')
+    return { success: true }
   }
 
   // ── Install PWA ──
@@ -529,6 +466,20 @@ function App() {
     return () => window.clearTimeout(timeout)
   }, [toast])
 
+  // Another tab saved: show its changes here too.
+  useEffect(() => {
+    if (!session) return
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== STORAGE_KEY) return
+      session.reload().then(
+        () => { if (!session.closed) setItems(session.items) },
+        (error) => { if (!session.closed) setImportStatus(messageOf(error, 'This vault changed in another tab.')) },
+      )
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [session])
+
   useEffect(() => {
     const onBeforeInstallPrompt = (event: Event) => {
       event.preventDefault()
@@ -540,11 +491,11 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && modalMode !== null) closeModal()
+      if (e.key === 'Escape' && modalMode !== null && !reauth) closeModal()
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [modalMode, closeModal])
+  }, [modalMode, reauth, closeModal])
 
   // ── Derived State ──
 
@@ -573,7 +524,7 @@ function App() {
           hasVault={hasVault}
           webauthnAvailable={webauthnAvailable}
           onCreateVault={handleCreateVault}
-          onUnlock={handleUnlock}
+          onUnlock={async (password) => { await unlockWith(password) }}
           onUnlockBiometric={handleUnlockBiometric}
           error={unlockError}
         />
@@ -586,8 +537,9 @@ function App() {
             itemCount={items.length}
             syncConfig={syncConfig}
             syncStatus={syncStatus}
-            onSyncPush={() => syncConfig && syncPushRef.current(syncConfig)}
-            onSyncDisconnect={removeSyncConfig}
+            syncMessage={syncMessage}
+            onSyncPush={() => { if (syncConfig) void runSync(session, syncConfig) }}
+            onSyncDisconnect={disconnectSync}
             onSyncOpen={() => setSyncOpen((v) => !v)}
             syncOpen={syncOpen}
             webauthnAvailable={webauthnAvailable}
@@ -595,8 +547,9 @@ function App() {
             onExcelImport={() => fileInputRef.current?.click()}
             onExport={exportVault}
             onRecoveryExport={() => setModalMode('recovery-export')}
-            onRestore={() => backupFileRef.current?.click()}
-            onLock={requestLock}
+            onRestore={() => pickBackup('restore')}
+            onCheckBackup={() => pickBackup('check')}
+            onLock={lockNow}
             onChangePassword={() => setModalMode('change-password')}
             theme={theme}
             toggleTheme={toggleTheme}
@@ -605,7 +558,7 @@ function App() {
             fileInputRef={fileInputRef}
             backupFileRef={backupFileRef}
             onExcelFileChange={handleExcelImport}
-            onBackupFileChange={handleVaultImport}
+            onBackupFileChange={handleBackupFile}
           />
 
           <div className="main-panel">
@@ -621,7 +574,7 @@ function App() {
             />
 
             <div className="main-content">
-              {importStatus && <p className="import-status">{importStatus}</p>}
+              {importStatus && <p className="import-status" role="status">{importStatus}</p>}
 
               <p className="entry-count">
                 {filteredItems.length !== items.length
@@ -646,7 +599,7 @@ function App() {
                       key={item.id}
                       item={item}
                       onOpen={openItemDetail}
-                      onCopy={(value, label) => copyText(value, `${label} copied`)}
+                      onCopy={copyText}
                       onToggleFavorite={toggleFavorite}
                     />
                   ))
@@ -666,8 +619,9 @@ function App() {
               reusedBy={reusedBy}
               onEdit={startEditEntry}
               onDelete={deleteEntry}
-              onCopy={(value, label) => copyText(value, `${label} copied`)}
+              onCopy={copyText}
               onDownload={downloadAttachment}
+              confirmUser={confirmUser}
             />
           )}
           {(modalMode === 'add' || modalMode === 'edit') && (
@@ -684,11 +638,14 @@ function App() {
           {modalMode === 'generator' && !isLocked && (
             <>
               <h2>Generator</h2>
-              <Generator useLabel="Save as new entry" onUse={saveGenerated} onCopy={(value) => copyText(value, 'Copied')} />
+              <Generator useLabel="Save as new entry" onUse={saveGenerated} onCopy={(value) => copyText(value, 'Value')} />
             </>
           )}
           {modalMode === 'recovery-export' && !isLocked && webauthnAvailable && (
             <RecoveryExportForm attachments={attachmentsOf(items)} onCancel={closeModal} />
+          )}
+          {modalMode === 'backup-password' && openBackup && (
+            <BackupPasswordForm purpose={openBackup.purpose} filename={openBackup.filename} onSubmit={openWithPassword} onCancel={closeModal} />
           )}
           {modalMode === 'change-password' && (
             <ChangePasswordForm
@@ -696,6 +653,12 @@ function App() {
               onCancel={closeModal}
             />
           )}
+        </Modal>
+      )}
+
+      {session && reauth && (
+        <Modal onClose={() => reauth.done(false)}>
+          <ReauthForm passkey={webauthnAvailable} verify={(password) => session.verify(password)} onDone={reauth.done} />
         </Modal>
       )}
     </div>

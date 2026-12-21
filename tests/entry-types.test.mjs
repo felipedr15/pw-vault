@@ -72,6 +72,11 @@ test('edits keep unknown properties, the creation date and the password date', (
   assert.equal(applyForm(item, { ...toFormData(item), password: 'changed' }, NOW).passwordUpdatedAt, NOW)
 })
 
+test('editing a version 1 entry records only what changed', () => {
+  assert.deepEqual(applyForm(legacy, { ...toFormData(legacy), title: 'New' }, NOW), { ...legacy, title: 'New', updatedAt: NOW, passwordUpdatedAt: legacy.updatedAt })
+  assert.equal(applyForm({ ...legacy, favorite: true }, { ...toFormData(legacy), favorite: false }, NOW).favorite, false)
+})
+
 const items = [
   { ...legacy, favorite: true },
   { ...legacy, id: 'b', title: 'Laptop drive', type: 'bitlocker', username: '', password: '', website: '', notes: '', tags: ['Home', 'Home'], fields: { keyId: 'ABCD1234', recoveryKey: '999999' }, updatedAt: NOW },
