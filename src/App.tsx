@@ -2,12 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import './App.css'
 
-import type { BeforeInstallPromptEvent, EntryFormData, ModalMode, SortOrder, SyncConfig, VaultItem } from './types'
-import { STORAGE_KEY, SYNC_KEY, WEBAUTHN_KEY, isPhone } from './lib/constants'
+import type { AttachmentMeta, BeforeInstallPromptEvent, EntryFormData, ModalMode, PreparedAttachment, SortOrder, SyncConfig, VaultItem, VaultPayload } from './types'
+import { PRE_UPGRADE_KEY, STORAGE_KEY, SYNC_KEY, WEBAUTHN_KEY, isPhone } from './lib/constants'
 import { decryptVault, encryptVault } from './lib/crypto'
 import { isWebAuthnAvailable, registerWebAuthn, unlockMasterPasswordWithWebAuthn } from './lib/webauthn'
-import { copyToClipboard, lazyLoadXLSX, normalizeHeader, toText } from './lib/utils'
-import { mergeRestoredItems } from './lib/restore'
+import { copyToClipboard, lazyLoadXLSX, saveAs } from './lib/utils'
+import { countReplaced, mergeRestoredItems } from './lib/restore'
+import { VAULT_SCHEMA, applyForm, normalizeItem, toFormData } from './lib/entryTypes'
+import { countBy, filterItems } from './lib/filter'
+import { itemsFromGrid, mergeImportedItems } from './lib/importRows'
+import { attachmentsOf, decryptAttachment } from './lib/attachments'
+import { deleteFiles, loadFile, saveFiles } from './lib/attachmentStore'
+import { addAttachments, makeBackup, parseBackup, readAttachments } from './lib/backup'
 import { useTheme } from './hooks/useTheme'
 import { useAutoLock } from './hooks/useAutoLock'
 
@@ -22,20 +28,15 @@ import { Modal } from './components/Modal'
 import { ChangePasswordForm } from './components/ChangePasswordForm'
 import { RecoveryExportForm } from './components/RecoveryExportForm'
 
-const emptyForm: EntryFormData = {
-  title: '',
-  username: '',
-  password: '',
-  website: '',
-  notes: '',
-  tags: [],
-}
+const readItems = (payload: VaultPayload) => (payload.items ?? []).map(normalizeItem)
 
 function App() {
   const [masterPassword, setMasterPassword] = useState('')
   const [unlockError, setUnlockError] = useState('')
   const [isLocked, setIsLocked] = useState(true)
   const [items, setItems] = useState<VaultItem[]>([])
+  // Top-level vault properties this version does not know, kept for the next save.
+  const [envelope, setEnvelope] = useState<Partial<VaultPayload>>({})
   const [query, setQuery] = useState('')
   const [lockMinutes, setLockMinutes] = useState(isPhone ? 3 : 15)
   const [toast, setToast] = useState('')
@@ -70,6 +71,7 @@ function App() {
     setIsLocked(true)
     setMasterPassword('')
     setItems([])
+    setEnvelope({})
     setEditingId(null)
     setQuery('')
     setImportStatus('')
@@ -118,7 +120,7 @@ function App() {
       const { blob: serverBlob } = (await res.json()) as { blob: string | null }
       if (!serverBlob) { await syncPush(config); return localItems }
       const serverPayload = await decryptVault(password, serverBlob)
-      const serverItems = (serverPayload.items ?? []).map((i) => ({ ...i, tags: i.tags ?? [] }))
+      const serverItems = readItems(serverPayload)
       const byId = new Map(localItems.map((i) => [i.id, i]))
       let changed = false
       for (const si of serverItems) {
@@ -154,7 +156,7 @@ function App() {
       const { blob: serverBlob } = (await res.json()) as { blob: string | null }
       if (!serverBlob) return null
       const payload = await decryptVault(password, serverBlob)
-      const cloudItems = (payload.items ?? []).map((i) => ({ ...i, tags: i.tags ?? [] }))
+      const cloudItems = readItems(payload)
       // Store the cloud blob locally so the vault persists
       localStorage.setItem(STORAGE_KEY, serverBlob)
       setHasVault(true)
@@ -207,13 +209,23 @@ function App() {
 
   const persistItems = useCallback(
     async (nextItems: VaultItem[]) => {
-      const blob = await encryptVault(masterPassword, { items: nextItems })
+      if (typeof envelope.schema === 'number' && envelope.schema > VAULT_SCHEMA) {
+        throw new Error('This vault was saved by a newer version of the app. Reload to update before editing.')
+      }
+      const next = { ...envelope, schema: VAULT_SCHEMA, items: nextItems }
+      const blob = await encryptVault(masterPassword, next)
+      // The first save in the new format keeps the encrypted original beside it.
+      const original = localStorage.getItem(STORAGE_KEY)
+      if (original && envelope.schema === undefined && items.length > 0 && !localStorage.getItem(PRE_UPGRADE_KEY)) {
+        localStorage.setItem(PRE_UPGRADE_KEY, original)
+      }
       localStorage.setItem(STORAGE_KEY, blob)
+      setEnvelope(next)
       setItems(nextItems)
       const config = syncConfigRef.current
       if (config) syncPushRef.current(config)
     },
-    [masterPassword],
+    [masterPassword, envelope, items.length],
   )
 
   const handleCreateVault = async (password: string) => {
@@ -222,6 +234,7 @@ function App() {
     setHasVault(true)
     setMasterPassword(password)
     setItems([])
+    setEnvelope({})
     setIsLocked(false)
     setUnlockError('')
   }
@@ -248,9 +261,10 @@ function App() {
         return
       }
       const payload = await decryptVault(password, blob)
-      const localItems = (payload.items ?? []).map((item) => ({ ...item, tags: item.tags ?? [] }))
+      const localItems = readItems(payload)
       setMasterPassword(password)
       setItems(localItems)
+      setEnvelope(payload)
       setIsLocked(false)
       setUnlockError('')
       const config = syncConfigRef.current
@@ -286,9 +300,10 @@ function App() {
         return
       }
       const payload = await decryptVault(unlockedPassword, blob)
-      const localItems = (payload.items ?? []).map((item) => ({ ...item, tags: item.tags ?? [] }))
+      const localItems = readItems(payload)
       setMasterPassword(unlockedPassword)
       setItems(localItems)
+      setEnvelope(payload)
       setIsLocked(false)
       setUnlockError('')
       setToast('Unlocked with biometric')
@@ -309,9 +324,9 @@ function App() {
     setEditingId(null)
   }, [])
 
-  const handleSaveEntry = async (formData: EntryFormData) => {
-    if (!formData.title || !formData.username || !formData.password) return
-    if (!editingId) {
+  const handleSaveEntry = async (formData: EntryFormData, newFiles: PreparedAttachment[]) => {
+    const existing = editingId ? items.find((item) => item.id === editingId) : undefined
+    if (!existing) {
       const duplicate = items.find(
         (item) =>
           item.title.toLowerCase() === formData.title.toLowerCase() &&
@@ -319,22 +334,48 @@ function App() {
       )
       if (duplicate && !window.confirm(`"${formData.title}" with this username already exists. Add anyway?`)) return
     }
-    const now = new Date().toISOString()
-    const isEditing = Boolean(editingId)
-    const nextItems = editingId
-      ? items.map((item) => (item.id === editingId ? { ...item, ...formData, updatedAt: now } : item))
-      : [{ id: crypto.randomUUID(), ...formData, updatedAt: now }, ...items]
-    await persistItems(nextItems)
+    const saved = applyForm(existing, formData, new Date().toISOString())
+    // Files first: an entry must never point to a file that was not stored.
+    await saveFiles(newFiles)
+    try {
+      await persistItems(existing ? items.map((item) => (item.id === existing.id ? saved : item)) : [saved, ...items])
+    } catch (error) {
+      await deleteFiles(newFiles.map((f) => f.meta.id))
+      throw error
+    }
+    const kept = new Set(formData.attachments.map((a) => a.id))
+    await deleteFiles((existing?.attachments ?? []).filter((a) => !kept.has(a.id)).map((a) => a.id)).catch(() => {})
     closeModal()
-    setToast(isEditing ? 'Entry updated' : 'Entry saved')
+    setToast(existing ? 'Entry updated' : 'Entry saved')
   }
 
   const deleteEntry = async (id: string, title: string) => {
     if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return
-    const nextItems = items.filter((item) => item.id !== id)
-    await persistItems(nextItems)
+    const removed = items.find((item) => item.id === id)
+    try { await persistItems(items.filter((item) => item.id !== id)) }
+    catch { setToast('Could not delete. Nothing was changed.'); return }
+    await deleteFiles((removed?.attachments ?? []).map((a) => a.id)).catch(() => {})
     closeModal()
     setToast('Entry deleted')
+  }
+
+  const toggleFavorite = async (item: VaultItem) => {
+    // Keeps the date the password last changed, because saving moves updatedAt.
+    const next = {
+      ...item, favorite: !item.favorite,
+      passwordUpdatedAt: item.passwordUpdatedAt ?? item.updatedAt, updatedAt: new Date().toISOString(),
+    }
+    try { await persistItems(items.map((i) => (i.id === item.id ? next : i))) }
+    catch { setToast('Could not save.') }
+  }
+
+  const downloadAttachment = async (file: AttachmentMeta) => {
+    try {
+      const data = await loadFile(file.id)
+      if (!data) { setToast('This file is not on this device. Restore it from a backup.'); return }
+      // Always a generic type, so a browser never opens the file in this site.
+      saveAs(await decryptAttachment(file, data), file.name, 'application/octet-stream')
+    } catch { setToast('This file is damaged and cannot be opened.') }
   }
 
   const openAddForm = () => {
@@ -366,48 +407,6 @@ function App() {
 
   // ── Import / Export ──
 
-  const parseExcelRows = (rows: Record<string, unknown>[]): VaultItem[] => {
-    const now = new Date().toISOString()
-    return rows
-      .map((row) => {
-        const normalized = new Map<string, string>()
-        for (const [key, value] of Object.entries(row)) {
-          normalized.set(normalizeHeader(key), toText(value))
-        }
-        const company = normalized.get('company') ?? normalized.get('title') ?? ''
-        const account = normalized.get('account') ?? ''
-        const service = normalized.get('service') ?? normalized.get('website') ?? normalized.get('site') ?? ''
-        const username = normalized.get('username') ?? normalized.get('user') ?? normalized.get('login') ?? normalized.get('email') ?? ''
-        const password = normalized.get('password') ?? normalized.get('passcode') ?? normalized.get('pwd') ?? ''
-        const due = normalized.get('due') ?? ''
-        const recurring = normalized.get('recurring') ?? ''
-        const payment = normalized.get('payment') ?? ''
-        const balance = normalized.get('balance') ?? ''
-        const notes = normalized.get('notes') ?? ''
-        const title = company || service || account || 'Imported Entry'
-        const website = service
-        const noteParts = [
-          notes && `Notes: ${notes}`,
-          account && `Account: ${account}`,
-          due && `Due: ${due}`,
-          recurring && `Recurring: ${recurring}`,
-          payment && `Payment: ${payment}`,
-          balance && `Balance: ${balance}`,
-        ].filter(Boolean)
-        return {
-          id: crypto.randomUUID(),
-          title,
-          username,
-          password,
-          website,
-          notes: noteParts.join(' | '),
-          tags: [],
-          updatedAt: now,
-        }
-      })
-      .filter((item) => Boolean(item.password && (item.username || item.title)))
-  }
-
   const handleExcelImport = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     if (!file) return
@@ -415,65 +414,26 @@ function App() {
       const { read, utils } = await lazyLoadXLSX()
       const buffer = await file.arrayBuffer()
       const workbook = read(buffer)
-      const importedAllSheets: VaultItem[] = []
-      const detectHeaderRow = (grid: unknown[][]): number => {
-        for (let rowIndex = 0; rowIndex < Math.min(grid.length, 20); rowIndex += 1) {
-          const cells = (grid[rowIndex] ?? []).map((cell) => normalizeHeader(toText(cell)))
-          const hasPassword = cells.includes('password') || cells.includes('passcode') || cells.includes('pwd')
-          const hasIdentity =
-            cells.includes('username') || cells.includes('user') || cells.includes('login') ||
-            cells.includes('email') || cells.includes('company') || cells.includes('account') || cells.includes('service')
-          if (hasPassword && hasIdentity) return rowIndex
-        }
-        return -1
-      }
-      for (const sheetName of workbook.SheetNames) {
-        const sheet = workbook.Sheets[sheetName]
-        const grid = utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: '' }) as unknown[][]
-        const headerRowIndex = detectHeaderRow(grid)
-        if (headerRowIndex < 0) continue
-        const headers = (grid[headerRowIndex] ?? []).map((cell) => toText(cell))
-        const rowObjects = grid
-          .slice(headerRowIndex + 1)
-          .filter((row) => row.some((cell) => toText(cell) !== ''))
-          .map((row) => {
-            const rowObject: Record<string, unknown> = {}
-            headers.forEach((header, index) => { if (header) rowObject[header] = row[index] ?? '' })
-            return rowObject
-          })
-        importedAllSheets.push(...parseExcelRows(rowObjects))
-      }
+      const importedAllSheets = workbook.SheetNames.flatMap((name) =>
+        itemsFromGrid(utils.sheet_to_json<unknown[]>(workbook.Sheets[name], { header: 1, defval: '' })))
       if (importedAllSheets.length === 0) {
         setImportStatus('No rows with password data were found. Check that a sheet has Password and Username columns.')
         return
       }
-      const existingByKey = new Map(
-        items.map((item) => [`${item.title.toLowerCase()}|${item.username.toLowerCase()}|${item.website.toLowerCase()}`, item]),
-      )
-      for (const importedItem of importedAllSheets) {
-        const key = `${importedItem.title.toLowerCase()}|${importedItem.username.toLowerCase()}|${importedItem.website.toLowerCase()}`
-        existingByKey.set(key, importedItem)
-      }
-      const merged = Array.from(existingByKey.values())
-      await persistItems(merged)
-      setImportStatus(`Imported ${importedAllSheets.length} entries from ${file.name}.`)
+      const merged = mergeImportedItems(items, importedAllSheets)
+      await persistItems(merged.items)
+      setImportStatus(`Imported ${merged.added} entries from ${file.name}.${merged.skipped ? ` Skipped ${merged.skipped} already in the vault.` : ''}`)
       setToast('Import complete')
     } catch { setImportStatus('Import failed: unsupported or corrupted file.') }
     finally { event.target.value = '' }
   }
 
   const exportVault = async () => {
-    const now = new Date().toISOString().slice(0, 10)
     const vaultBlob = localStorage.getItem(STORAGE_KEY)
     if (!vaultBlob) { setImportStatus('No vault data found to export.'); return }
-    const backup = { encrypted: true, vaultBlob, exportedAt: now, version: 2 }
-    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `vault-encrypted-backup-${now}.json`
-    a.click()
-    URL.revokeObjectURL(url)
+    const { backup, missing } = await addAttachments(makeBackup(vaultBlob), attachmentsOf(items), loadFile)
+    if (missing.length && !window.confirm(`${missing.length} attached file(s) are missing or damaged and will not be in this backup: ${missing.join(', ')}. Continue?`)) return
+    saveAs(JSON.stringify(backup, null, 2), `vault-encrypted-backup-${backup.exportedAt}.json`, 'application/json')
     setToast('Encrypted backup downloaded')
   }
 
@@ -481,17 +441,18 @@ function App() {
     const file = event.target.files?.[0]
     if (!file) return
     try {
-      const text = await file.text()
-      const data = JSON.parse(text) as { encrypted?: boolean; vaultBlob?: string }
-      if (!data.encrypted || !data.vaultBlob) {
-        setImportStatus('Invalid backup file. Only encrypted backups exported from this vault are supported.')
-        return
-      }
-      const restoredItems = (await decryptVault(masterPassword, data.vaultBlob)).items
-      if (!Array.isArray(restoredItems)) { setImportStatus('Invalid backup file format.'); return }
-      const merged = mergeRestoredItems(items, restoredItems)
-      await persistItems(merged)
-      setImportStatus(`Restored ${restoredItems.length} entries.`)
+      const backup = parseBackup(await file.text())
+      const payload = await decryptVault(masterPassword, backup.vaultBlob)
+      if (!Array.isArray(payload.items)) { setImportStatus('Invalid backup file format.'); return }
+      const restoredItems = readItems(payload)
+      const replaced = countReplaced(items, restoredItems)
+      if (replaced && !window.confirm(`${replaced} existing entries differ from this backup and will be replaced by the backup's version. Continue?`)) return
+      const { files, missing } = await readAttachments(backup, attachmentsOf(restoredItems))
+      await saveFiles(files)
+      await persistItems(mergeRestoredItems(items, restoredItems))
+      const onDevice = await Promise.all(missing.map((m) => loadFile(m.id)))
+      const lost = onDevice.filter((data) => !data).length
+      setImportStatus(`Restored ${restoredItems.length} entries.${files.length ? ` Restored ${files.length} files.` : ''}${lost ? ` ${lost} attached files are not in this backup.` : ''}`)
       setToast('Restore complete')
     } catch { setImportStatus('Restore failed: invalid, corrupted, or wrong-password backup file.') }
     finally { event.target.value = '' }
@@ -577,36 +538,11 @@ function App() {
 
   // ── Derived State ──
 
-  const filteredItems = useMemo(() => {
-    const q = query.toLowerCase().trim()
-    const sorted = [...items].sort((a, b) =>
-      sortOrder === 'alpha'
-        ? a.title.localeCompare(b.title)
-        : new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-    )
-    return sorted.filter((item) => {
-      const matchesQuery =
-        !q || [item.title, item.username, item.website, item.notes].some((f) => f.toLowerCase().includes(q))
-      const matchesCategory = selectedCategory === 'all' || item.tags.includes(selectedCategory)
-      return matchesQuery && matchesCategory
-    })
-  }, [items, query, selectedCategory, sortOrder])
-
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = {}
-    for (const item of items) {
-      for (const tag of item.tags) {
-        counts[tag] = (counts[tag] ?? 0) + 1
-      }
-    }
-    return counts
-  }, [items])
-
-  // ── Entry Form Data ──
-
-  const entryFormData: EntryFormData = selectedItem && editingId
-    ? { title: selectedItem.title, username: selectedItem.username, password: selectedItem.password, website: selectedItem.website, notes: selectedItem.notes, tags: [...selectedItem.tags] }
-    : emptyForm
+  const filteredItems = useMemo(
+    () => filterItems(items, query, selectedCategory, sortOrder),
+    [items, query, selectedCategory, sortOrder],
+  )
+  const counts = useMemo(() => countBy(items), [items])
 
   // ── Render ──
 
@@ -628,7 +564,7 @@ function App() {
           <Sidebar
             selectedCategory={selectedCategory}
             onSelectCategory={setSelectedCategory}
-            categoryCounts={categoryCounts}
+            counts={counts}
             itemCount={items.length}
             syncConfig={syncConfig}
             syncStatus={syncStatus}
@@ -684,15 +620,15 @@ function App() {
 
               <div className="item-list">
                 {filteredItems.length === 0 ? (
-                  <p className="empty">No entries yet. Click <strong>+ Add</strong> to get started.</p>
+                  <p className="empty">{items.length ? 'No matching entries.' : <>No entries yet. Click <strong>+ Add</strong> to get started.</>}</p>
                 ) : (
                   filteredItems.map((item) => (
                     <ItemCard
                       key={item.id}
                       item={item}
                       onOpen={openItemDetail}
-                      onCopyUsername={(i) => copyText(i.username, 'Username copied')}
-                      onCopyPassword={(i) => copyText(i.password, 'Password copied')}
+                      onCopy={(value, label) => copyText(value, `${label} copied`)}
+                      onToggleFavorite={toggleFavorite}
                     />
                   ))
                 )}
@@ -710,20 +646,22 @@ function App() {
               item={selectedItem}
               onEdit={startEditEntry}
               onDelete={deleteEntry}
-              onCopyUsername={() => copyText(selectedItem.username, 'Username copied')}
-              onCopyPassword={() => copyText(selectedItem.password, 'Password copied')}
+              onCopy={(value, label) => copyText(value, `${label} copied`)}
+              onDownload={downloadAttachment}
             />
           )}
           {(modalMode === 'add' || modalMode === 'edit') && (
             <EntryForm
               mode={modalMode}
-              initialData={entryFormData}
+              initialData={toFormData(modalMode === 'edit' && selectedItem ? selectedItem : undefined,
+                selectedCategory.startsWith('type:') ? selectedCategory.slice(5) : undefined)}
+              knownTags={Object.keys(counts.tags)}
               onSave={handleSaveEntry}
               onCancel={closeModal}
             />
           )}
           {modalMode === 'recovery-export' && !isLocked && webauthnAvailable && (
-            <RecoveryExportForm onCancel={closeModal} />
+            <RecoveryExportForm attachments={attachmentsOf(items)} onCancel={closeModal} />
           )}
           {modalMode === 'change-password' && (
             <ChangePasswordForm

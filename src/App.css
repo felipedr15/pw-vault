@@ -1001,3 +1001,113 @@ label {
   font-size: 1rem;
   line-height: 1;
 }
+
+/* ── Typed entries ── */
+
+.field {
+  display: grid;
+  gap: 0.35rem;
+}
+
+.mono,
+.notes {
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.notes {
+  white-space: pre-wrap;
+}
+
+.obscured {
+  -webkit-text-security: disc;
+}
+
+.hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.hint--warn {
+  color: var(--warning);
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.check input {
+  width: auto;
+}
+
+.attachment,
+.detail-value {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.detail-value > :first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.detail-actions {
+  display: flex;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
+button.item-card-left {
+  background: none;
+  color: inherit;
+  padding: 0;
+  text-align: left;
+}
+
+button.item-card-left:hover {
+  background: none;
+  transform: none;
+}
+
+.item-card-info {
+  display: grid;
+}
+
+.item-card-info strong,
+.item-subtitle {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.item-subtitle {
+  color: var(--muted);
+  font-size: 0.83rem;
+}
+
+.age-badge {
+  justify-self: start;
+}
+
+.star {
+  background: none;
+  color: var(--warning);
+  font-size: 1.2rem;
+  line-height: 1;
+  padding: 0.3rem;
+}
+
+.star:hover {
+  background: var(--tag-bg);
+}

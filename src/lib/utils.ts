@@ -24,16 +24,6 @@ export function generatePassword(length: number): string {
   return shuffleSecure([...required, ...remaining]).join('')
 }
 
-export function normalizeHeader(value: string): string {
-  return value.toLowerCase().replace(/\s+/g, '').trim()
-}
-
-export function toText(value: unknown): string {
-  if (value === null || value === undefined) return ''
-  if (value instanceof Date) return value.toISOString().slice(0, 10)
-  return String(value).trim()
-}
-
 export function getPasswordStrength(value: string): { label: string; score: number } {
   if (!value) return { label: 'Empty', score: 0 }
   let score = 0
@@ -44,8 +34,25 @@ export function getPasswordStrength(value: string): { label: string; score: numb
   return { label: ['Weak', 'Fair', 'Good', 'Strong'][Math.max(0, score - 1)], score }
 }
 
-export function getPasswordAge(updatedAt: string): number {
-  return Math.floor((Date.now() - new Date(updatedAt).getTime()) / (1000 * 60 * 60 * 24))
+export function getPasswordAge(item: { passwordUpdatedAt?: string; updatedAt: string }): number {
+  return Math.floor((Date.now() - new Date(item.passwordUpdatedAt ?? item.updatedAt).getTime()) / (1000 * 60 * 60 * 24))
+}
+
+// Only http and https links are ever made clickable.
+export function safeUrl(value: string): string | null {
+  try {
+    const url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `https://${value}`)
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : null
+  } catch { return null }
+}
+
+export function saveAs(data: BlobPart, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([data], { type }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
 export function getFaviconUrl(website: string): string {

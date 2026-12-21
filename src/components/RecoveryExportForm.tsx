@@ -1,15 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
+import type { AttachmentMeta } from '../types'
 import { STORAGE_KEY } from '../lib/constants'
 import { createRecoveryBackup } from '../lib/crypto'
 import { unlockMasterPasswordWithWebAuthn } from '../lib/webauthn'
+import { addAttachments } from '../lib/backup'
+import { loadFile } from '../lib/attachmentStore'
 
-export function RecoveryExportForm({ onCancel }: { onCancel: () => void }) {
+export function RecoveryExportForm({ attachments, onCancel }: { attachments: AttachmentMeta[]; onCancel: () => void }) {
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [download, setDownload] = useState<{ url: string; filename: string; count: number } | null>(null)
+  const [download, setDownload] = useState<{ url: string; filename: string; count: number; missing: string[] } | null>(null)
   const active = useRef(false)
   const pending = useRef(false)
   const downloadUrl = useRef<string | null>(null)
@@ -53,16 +56,17 @@ export function RecoveryExportForm({ onCancel }: { onCancel: () => void }) {
         return
       }
       const result = await createRecoveryBackup(currentPassword, newPassword, originalBlob)
+      const { backup, missing } = await addAttachments(result.backup, attachments, loadFile)
       if (!active.current) return
       if (localStorage.getItem(STORAGE_KEY) !== originalBlob) {
         setError('The vault changed during recovery. Retry after synchronization finishes.')
         return
       }
-      const url = URL.createObjectURL(new Blob([JSON.stringify(result.backup, null, 2)], {
+      const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], {
         type: 'application/json',
       }))
       downloadUrl.current = url
-      setDownload({ url, filename: `vault-recovery-${result.backup.exportedAt}.json`, count: result.count })
+      setDownload({ url, filename: `vault-recovery-${result.backup.exportedAt}.json`, count: result.count, missing })
       setNewPassword('')
       setConfirmPassword('')
     } catch {
@@ -83,6 +87,9 @@ export function RecoveryExportForm({ onCancel }: { onCancel: () => void }) {
       {download ? (
         <>
           <p role="status">Verified backup of {download.count} entries. Save it securely before closing.</p>
+          {download.missing.length > 0 && (
+            <p className="error" role="alert">Not in this backup, because they are missing or damaged on this device: {download.missing.join(', ')}</p>
+          )}
           <a className="secondary" href={download.url} download={download.filename}>Download recovery backup</a>
           <p className="sync-note">
             Restore into a separate vault using the new recovery password. Keep cloud sync off until verified.

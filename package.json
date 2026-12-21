@@ -14,7 +14,8 @@
     "db:create": "npx wrangler d1 create pw-vault-db",
     "db:migrate": "npx wrangler d1 execute pw-vault-db --file=worker/schema.sql",
     "db:migrate:local": "npx wrangler d1 execute pw-vault-db --local --file=worker/schema.sql",
-    "test": "node --test \"tests/*.test.mjs\""
+    "test": "node --test \"tests/*.test.mjs\"",
+    "test:e2e": "node tests/e2e/run.mjs"
   },
   "dependencies": {
     "react": "^19.2.5",

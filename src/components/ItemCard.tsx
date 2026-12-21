@@ -1,26 +1,22 @@
 import type { VaultItem } from '../types'
 import { guessIconUrl, getPasswordAge } from '../lib/utils'
+import { primarySecret, subtitleOf, typeOf } from '../lib/entryTypes'
 
 type ItemCardProps = {
   item: VaultItem
   onOpen: (item: VaultItem) => void
-  onCopyUsername: (item: VaultItem) => void
-  onCopyPassword: (item: VaultItem) => void
+  onCopy: (value: string, label: string) => void
+  onToggleFavorite: (item: VaultItem) => void
 }
 
-export function ItemCard({ item, onOpen, onCopyUsername, onCopyPassword }: ItemCardProps) {
-  const faviconUrl = guessIconUrl(item.title, item.website)
-  const age = getPasswordAge(item.updatedAt)
+export function ItemCard({ item, onOpen, onCopy, onToggleFavorite }: ItemCardProps) {
+  const type = typeOf(item)
+  const faviconUrl = type.id === 'login' ? guessIconUrl(item.title, item.website) : ''
+  const secret = primarySecret(item)
 
   return (
-    <article
-      className="item-card"
-      onClick={() => onOpen(item)}
-      role="button"
-      tabIndex={0}
-      onKeyDown={(e) => e.key === 'Enter' && onOpen(item)}
-    >
-      <div className="item-card-left">
+    <article className="item-card">
+      <button type="button" className="item-card-left" onClick={() => onOpen(item)}>
         {faviconUrl ? (
           <img
             src={faviconUrl}
@@ -31,21 +27,27 @@ export function ItemCard({ item, onOpen, onCopyUsername, onCopyPassword }: ItemC
             onError={(e) => { e.currentTarget.style.display = 'none' }}
           />
         ) : (
-          <div className="favicon-placeholder">{item.title[0]?.toUpperCase() ?? '?'}</div>
+          <span className="favicon-placeholder" aria-hidden="true">{type.id === 'login' ? item.title[0]?.toUpperCase() ?? '?' : type.icon}</span>
         )}
-        <div className="item-card-info">
-          <h3>{item.title}</h3>
-          <p>{item.username}</p>
-          {age > 180 && <span className="age-badge">Outdated</span>}
-        </div>
-      </div>
-      <div className="item-card-right" onClick={(e) => e.stopPropagation()}>
-        <button type="button" className="secondary small" onClick={() => onCopyUsername(item)}>
-          User
+        <span className="item-card-info">
+          <strong>{item.title}</strong>
+          <span className="item-subtitle">{subtitleOf(item)}</span>
+          {item.password && getPasswordAge(item) > 180 && <span className="age-badge">Outdated</span>}
+        </span>
+      </button>
+      <div className="item-card-right">
+        <button type="button" className="star" aria-pressed={Boolean(item.favorite)}
+          aria-label={`Favorite ${item.title}`} onClick={() => onToggleFavorite(item)}>
+          {item.favorite ? '★' : '☆'}
         </button>
-        <button type="button" className="secondary small" onClick={() => onCopyPassword(item)}>
-          PW
-        </button>
+        {item.username && (
+          <button type="button" className="secondary small" aria-label={`Copy username of ${item.title}`}
+            onClick={() => onCopy(item.username, 'Username')}>User</button>
+        )}
+        {secret && (
+          <button type="button" className="secondary small" aria-label={`Copy ${secret.label.toLowerCase()} of ${item.title}`}
+            onClick={() => onCopy(secret.value, secret.label)}>{type.id === 'login' ? 'PW' : 'Copy'}</button>
+        )}
       </div>
     </article>
   )

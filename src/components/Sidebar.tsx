@@ -2,12 +2,13 @@ import { useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { BeforeInstallPromptEvent, SyncConfig } from '../types'
 import type { Theme } from '../hooks/useTheme'
-import { TAG_OPTIONS } from '../lib/constants'
+import { ENTRY_TYPES } from '../lib/entryTypes'
+import type { countBy } from '../lib/filter'
 
 type SidebarProps = {
   selectedCategory: string
   onSelectCategory: (category: string) => void
-  categoryCounts: Record<string, number>
+  counts: ReturnType<typeof countBy>
   itemCount: number
   syncConfig: SyncConfig | null
   syncStatus: 'idle' | 'syncing' | 'synced' | 'error'
@@ -36,7 +37,7 @@ type SidebarProps = {
 export function Sidebar({
   selectedCategory,
   onSelectCategory,
-  categoryCounts,
+  counts,
   itemCount,
   syncConfig,
   syncStatus,
@@ -62,6 +63,12 @@ export function Sidebar({
   onBackupFileChange,
 }: SidebarProps) {
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const filters = [
+    { id: 'favorites', label: 'Favorites', count: counts.favorites },
+    ...ENTRY_TYPES.map((t) => ({ id: `type:${t.id}`, label: t.plural, count: counts.types[t.id] ?? 0 })),
+    ...Object.keys(counts.tags).sort((a, b) => a.localeCompare(b))
+      .map((tag) => ({ id: `tag:${tag}`, label: `# ${tag}`, count: counts.tags[tag] })),
+  ].filter((f) => f.count > 0 || f.id === selectedCategory)
 
   return (
     <aside className="sidebar">
@@ -90,15 +97,15 @@ export function Sidebar({
           <span>All Items</span>
           <span className="nav-count">{itemCount}</span>
         </button>
-        {TAG_OPTIONS.map((tag) => (
+        {filters.map((f) => (
           <button
-            key={tag}
+            key={f.id}
             type="button"
-            className={`nav-item ${selectedCategory === tag ? 'active' : ''}`}
-            onClick={() => onSelectCategory(tag)}
+            className={`nav-item ${selectedCategory === f.id ? 'active' : ''}`}
+            onClick={() => onSelectCategory(f.id)}
           >
-            <span>{tag}</span>
-            {categoryCounts[tag] ? <span className="nav-count">{categoryCounts[tag]}</span> : null}
+            <span>{f.label}</span>
+            <span className="nav-count">{f.count}</span>
           </button>
         ))}
       </nav>

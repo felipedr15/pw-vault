@@ -1,0 +1,20 @@
+# Testing
+
+All tests use synthetic data. Never use a real vault, backup or recovery key.
+
+```bash
+npm run build
+npm test                # unit tests
+npm run lint
+npm i --no-save playwright-core
+npm run test:e2e        # browser suites, run in parallel against dist/
+```
+
+The browser suites need Google Chrome and a current build. Each uses throwaway profiles and blocks and records every outside request. `PLAYWRIGHT_CORE` can point to a `playwright-core` entry file outside the repository.
+
+| Suite | Covers |
+| --- | --- |
+| `tests/e2e/recovery.e2e.mjs` | Recovery Export and restore |
+| `tests/e2e/entries.e2e.mjs` | Opening a version 1 vault, typed entries, attachments, search, export, restore, import |
+
+Not covered by automation: a physical Android device, the installed Android app, and the live sync service.
