@@ -47,7 +47,9 @@ await suite('interface', async ({ check, openProfile, origin }) => {
     assert.equal(await page.getByLabel('Title').inputValue(), 'Half typed')
     await page.keyboard.press('Escape')
   })
-  await check('strengthening the encryption needs two confirmations, keeps every entry, and a wrong password still fails', async () => {
+  const offered = await go(page, 'Settings').then(() => page.getByRole('button', { name: 'Strengthen encryption…' }).count())
+  await check('stronger encryption is offered only in a build that allows it', () => assert.equal(Boolean(offered), process.env.E2E_STRENGTHEN === 'yes'))
+  if (offered) await check('strengthening the encryption needs two confirmations, keeps every entry, and a wrong password still fails', async () => {
     await go(page, 'Settings')
     const original = (await main.store())[VAULT]
     await page.getByRole('button', { name: 'Strengthen encryption…' }).click()

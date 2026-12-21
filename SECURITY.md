@@ -6,7 +6,7 @@ Please do not describe a suspected vulnerability in a public issue. Use the **Re
 
 ## Design
 
-- **Vault:** AES-256-GCM with a random salt and IV for every save. The key comes from the master password through PBKDF2-SHA-256, with 250,000 iterations by default. A vault can be raised to 600,000. This needs explicit confirmation because it cannot be undone: afterwards, only app versions that support it can open the vault.
+- **Vault:** AES-256-GCM with a random salt and IV for every save. The key comes from the master password through PBKDF2-SHA-256, with 250,000 iterations by default. The app can raise a vault to 600,000, but this is switched off for now. It needs explicit confirmation because it cannot be undone: afterwards, only app versions that support it can open the vault.
 - **Passkey unlock:** the WebAuthn PRF output is run through HKDF to make a key that wraps the master password.
 - **Attachments:** see [docs/ATTACHMENTS.md](docs/ATTACHMENTS.md).
 - **Randomness:** Web Crypto only, with rejection sampling.

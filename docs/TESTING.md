@@ -16,6 +16,7 @@ Optional settings:
 
 - `PLAYWRIGHT_CORE`: a `playwright-core` entry file outside the repository.
 - `AXE_PATH`: an `axe.min.js` file from [axe-core](https://github.com/dequelabs/axe-core). Without it, the page suites check only the layout.
+- `E2E_DIST` and `E2E_STRENGTHEN=yes`: test a build made with `VITE_ALLOW_STRENGTHEN=yes npm run build -- --outDir <folder>`.
 - `SCREENSHOTS`: a folder for a picture of every page.
 
 | Suite | Covers |

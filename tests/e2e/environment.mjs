@@ -10,7 +10,8 @@ export async function start() {
   const { preview } = await import('vite')
   const rules = JSON.parse(readFileSync('vercel.json', 'utf8')).headers.find((r) => r.source === '/(.*)').headers
   const headers = Object.fromEntries(rules.map((h) => [h.key, h.value]))
-  const server = await preview({ preview: { port: 0, host: 'localhost', headers }, logLevel: 'error' })
+  // E2E_DIST tests a build in another folder, such as one with an optional feature on.
+  const server = await preview({ build: { outDir: process.env.E2E_DIST ?? 'dist' }, preview: { port: 0, host: 'localhost', headers }, logLevel: 'error' })
   const chrome = await chromium.launchServer({ channel: 'chrome', headless: true })
   return {
     origin: `http://localhost:${server.httpServer.address().port}`,

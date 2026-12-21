@@ -11,6 +11,10 @@ export const PRE_SYNC_KEY = 'password_vault_pre_sync_v1'
 export const LAST_BACKUP_KEY = 'password_vault_last_backup'
 export const SYNC_STATE_KEY = 'password_vault_sync_state_v1'
 
+// Strengthening cannot be undone and rules out going back to an earlier release, so
+// it stays off until a build turns it on: VITE_ALLOW_STRENGTHEN=yes npm run build
+export const ALLOW_STRENGTHEN = import.meta.env?.VITE_ALLOW_STRENGTHEN === 'yes'
+
 export const TAG_OPTIONS = ['Bills', 'Banking', 'Work', 'Personal', 'Social', 'Shopping']
 
 export const isPhone = typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches

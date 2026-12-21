@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { SyncConfig } from '../types'
 import type { Theme } from '../hooks/useTheme'
 import { STRONG_ITERATIONS } from '../lib/crypto'
+import { ALLOW_STRENGTHEN } from '../lib/constants'
 
 export type SafetyCopy = { key: string; label: string }
 
@@ -64,9 +65,9 @@ export function SettingsPage(p: SettingsPageProps) {
           <p>
             {strong
               ? `Strong: ${p.iterations.toLocaleString()} key derivation rounds.`
-              : `Standard: ${p.iterations.toLocaleString()} key derivation rounds. Raising this makes a stolen copy harder to guess, and unlocking slightly slower.`}
+              : `Standard: ${p.iterations.toLocaleString()} key derivation rounds. ${ALLOW_STRENGTHEN ? 'Raising this makes a stolen copy harder to guess, and unlocking slightly slower.' : 'A stronger setting will be offered in a later update.'}`}
           </p>
-          {!strong && (
+          {!strong && ALLOW_STRENGTHEN && (
             <button type="button" className="secondary" onClick={p.onStrengthen}>Strengthen encryption…</button>
           )}
         </Section>

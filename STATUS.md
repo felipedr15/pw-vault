@@ -41,7 +41,7 @@ Branch `feature/vault-phases-2-5`, based on the live commit `5a4ace5`. Local onl
 
 ## Release review
 
-- Strengthening the encryption cannot be undone, so it now needs two explicit confirmations and offers a backup first. It is confirmed on each device: until then, a device pauses sync and does not weaken the cloud copy.
+- Strengthening the encryption is switched off in normal builds until recovery and migration are proven in use. It cannot be undone, so where a build allows it, it needs two explicit confirmations and offers a backup first. It is confirmed on each device: until then, a device pauses sync and does not weaken the cloud copy.
 - If the server is ever restored from an older copy, entries missing there are kept, not treated as deleted.
 - Sync was tested against failures at every step: no connection, a lost answer, a full disk, and a damaged or cut-off cloud copy.
 

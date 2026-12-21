@@ -3,7 +3,7 @@ import type { ChangeEvent } from 'react'
 import './App.css'
 
 import type { AttachmentMeta, BeforeInstallPromptEvent, EntryFormData, ModalMode, PreparedAttachment, SortOrder, SyncConfig, VaultItem, VaultPayload } from './types'
-import { LAST_BACKUP_KEY, LOCK_KEY, PRE_SYNC_KEY, PRE_UPGRADE_KEY, STORAGE_KEY, SYNC_KEY, WEBAUTHN_KEY, isPhone } from './lib/constants'
+import { ALLOW_STRENGTHEN, LAST_BACKUP_KEY, LOCK_KEY, PRE_SYNC_KEY, PRE_UPGRADE_KEY, STORAGE_KEY, SYNC_KEY, WEBAUTHN_KEY, isPhone } from './lib/constants'
 import { decryptVault } from './lib/crypto'
 import { VaultSession } from './lib/vaultSession'
 import type { SyncResult } from './lib/vaultSession'
@@ -509,6 +509,7 @@ function App() {
   }
 
   const strengthen = async (): Promise<string | null> => {
+    if (!ALLOW_STRENGTHEN) return 'This is not available yet. Nothing was changed.'
     if (!session || !(await confirmUser())) return 'Confirm your sign-in to continue. Nothing was changed.'
     try { await session.strengthen() }
     catch (error) { return messageOf(error, 'Could not re-encrypt. Nothing was changed.') }
@@ -743,7 +744,7 @@ function App() {
           {modalMode === 'backup-password' && openBackup && (
             <BackupPasswordForm purpose={openBackup.purpose} filename={openBackup.filename} onSubmit={openWithPassword} onCancel={closeModal} />
           )}
-          {modalMode === 'strengthen' && (
+          {modalMode === 'strengthen' && ALLOW_STRENGTHEN && (
             <StrengthenForm lastBackup={lastBackup} synced={syncConfig !== null} onExport={exportVault} onConfirm={strengthen} onCancel={closeModal} />
           )}
           {modalMode === 'change-password' && (
