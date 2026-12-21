@@ -14,7 +14,7 @@ type SyncState = { account: string; version: string; blob: string }
 export type SyncResult =
   | { status: 'synced'; conflicts: number }
   | { status: 'confirm-deletes'; count: number }
-  | { status: 'unsupported' | 'signed-out' | 'password-mismatch' | 'newer-version' | 'error' }
+  | { status: 'unsupported' | 'signed-out' | 'password-mismatch' | 'newer-version' | 'stronger-cloud' | 'error' }
 
 const isNewer = (payload: { schema?: unknown }) => typeof payload.schema === 'number' && payload.schema > VAULT_SCHEMA
 
@@ -214,12 +214,19 @@ export class VaultSession {
       if (remote.blob !== null) {
         const unchanged = state?.version === remote.version
         if (unchanged && state?.blob === this.blob) return { status: 'synced', conflicts }
-        const base = state ? await decryptVault(this.password, state.blob).catch(() => null) : null
+        // Versions only go up. A lower one means the server was restored from an older
+        // copy, so entries missing there were not deleted by anyone.
+        const wentBack = state !== null && !(Date.parse(remote.version!) >= Date.parse(state.version))
+        const base = state && !wentBack ? await decryptVault(this.password, state.blob).catch(() => null) : null
         let theirs
         // An unchanged remote may still be under the previous master password.
         try { theirs = unchanged && base ? base : await decryptVault(this.password, remote.blob) }
         catch { return { status: 'password-mismatch' } }
         if (isNewer(theirs)) return { status: 'newer-version' }
+        // Uploading would weaken the cloud copy again, and converting this device
+        // cannot be undone, so its owner has to confirm that here.
+        const [here, there] = [this.iterations, iterationsOf(remote.blob)]
+        if (there > here) return { status: 'stronger-cloud' }
 
         const remoteItems = readItems(theirs)
         const merged = mergeItems(base && readItems(base), this.items, remoteItems, deletes === 'undo')
@@ -233,7 +240,7 @@ export class VaultSession {
           if (!(await this.commit(merged.items, { ...theirs, ...this.envelope }))) continue
           conflicts += merged.conflicts
         }
-        if (!unchanged && sameItems(merged.items, remoteItems)) {
+        if (!unchanged && there === here && sameItems(merged.items, remoteItems)) {
           this.saveSyncState({ account, version: remote.version!, blob: this.blob })
           return { status: 'synced', conflicts }
         }

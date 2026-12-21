@@ -40,6 +40,7 @@ import { EntryForm } from './components/EntryForm'
 import { SyncPanel } from './components/SyncPanel'
 import { Modal } from './components/Modal'
 import { ChangePasswordForm } from './components/ChangePasswordForm'
+import { StrengthenForm } from './components/StrengthenForm'
 import { Generator } from './components/Generator'
 import { RecoveryExportForm } from './components/RecoveryExportForm'
 import { ReauthForm } from './components/ReauthForm'
@@ -52,6 +53,7 @@ const SYNC_MESSAGES: Record<Exclude<SyncResult['status'], 'synced' | 'confirm-de
   unsupported: 'Sync is paused: the server needs an update before it can save safely. Your entries are on this device.',
   'signed-out': 'Sync is signed out. Disconnect, then connect again.',
   'password-mismatch': 'The cloud copy uses a different master password, so nothing was synced. If you changed it on another device, change it here to match.',
+  'stronger-cloud': 'Encryption was strengthened on another device. To go on syncing, open Settings here and choose Strengthen encryption.',
   'newer-version': 'The cloud copy was saved by a newer version of the app. Reload to update.',
   error: 'Sync failed. Your entries are safe on this device.',
 }
@@ -78,6 +80,7 @@ const startView = (): View => {
 const MODAL_LABELS: Record<Exclude<ModalMode, null>, string> = {
   view: 'Entry', add: 'Add entry', edit: 'Edit entry', 'change-password': 'Change master password',
   'recovery-export': 'Recovery Export', 'backup-password': 'Backup password',
+  strengthen: 'Strengthen encryption',
 }
 
 const accountOf = (config: SyncConfig) => `${config.workerUrl}|${config.username}`
@@ -489,7 +492,7 @@ function App() {
       // Changing it while the cloud holds unseen changes would lock this device out
       // of them. A mismatch is fine: this may be the change that fixes it.
       const status = await runSync(session, syncConfig)
-      if (status === 'error' || status === 'signed-out' || status === 'newer-version') {
+      if (status === 'error' || status === 'signed-out' || status === 'newer-version' || status === 'stronger-cloud') {
         return { success: false, error: 'Sync must work first, so that your devices stay together. Fix the connection or disconnect sync, then try again.' }
       }
     }
@@ -505,14 +508,14 @@ function App() {
     return { success: true }
   }
 
-  const strengthen = async () => {
-    if (!session || !(await confirmUser())) return
-    if (!window.confirm('Export a backup first if you have not. After this, versions of the app from before this feature cannot open the vault. Continue?')) return
-    try {
-      await session.strengthen()
-      setToast('Encryption strengthened')
-      if (syncConfig) void runSync(session, syncConfig)
-    } catch (error) { setImportStatus(messageOf(error, 'Could not re-encrypt. Nothing was changed.')) }
+  const strengthen = async (): Promise<string | null> => {
+    if (!session || !(await confirmUser())) return 'Confirm your sign-in to continue. Nothing was changed.'
+    try { await session.strengthen() }
+    catch (error) { return messageOf(error, 'Could not re-encrypt. Nothing was changed.') }
+    closeModal()
+    setToast('Encryption strengthened')
+    if (syncConfig) void runSync(session, syncConfig)
+    return null
   }
 
   // ── Safety copies ──
@@ -683,7 +686,7 @@ function App() {
                   onRegisterPasskey={handleRegisterBiometric}
                   onChangePassword={() => setModalMode('change-password')}
                   iterations={session.iterations}
-                  onStrengthen={strengthen}
+                  onStrengthen={() => setModalMode('strengthen')}
                   lastBackup={lastBackup}
                   onExport={exportVault}
                   onCheckBackup={() => pickBackup('check')}
@@ -739,6 +742,9 @@ function App() {
           )}
           {modalMode === 'backup-password' && openBackup && (
             <BackupPasswordForm purpose={openBackup.purpose} filename={openBackup.filename} onSubmit={openWithPassword} onCancel={closeModal} />
+          )}
+          {modalMode === 'strengthen' && (
+            <StrengthenForm lastBackup={lastBackup} synced={syncConfig !== null} onExport={exportVault} onConfirm={strengthen} onCancel={closeModal} />
           )}
           {modalMode === 'change-password' && (
             <ChangePasswordForm

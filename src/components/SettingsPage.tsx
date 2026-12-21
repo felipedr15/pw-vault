@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { SyncConfig } from '../types'
 import type { Theme } from '../hooks/useTheme'
@@ -13,7 +12,7 @@ type SettingsPageProps = {
   onRegisterPasskey: () => void
   onChangePassword: () => void
   iterations: number
-  onStrengthen: () => Promise<void>
+  onStrengthen: () => void
   lastBackup: string | null
   onExport: () => void
   onCheckBackup: () => void
@@ -41,7 +40,6 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function SettingsPage(p: SettingsPageProps) {
-  const [busy, setBusy] = useState(false)
   const strong = p.iterations >= STRONG_ITERATIONS
 
   return (
@@ -69,10 +67,7 @@ export function SettingsPage(p: SettingsPageProps) {
               : `Standard: ${p.iterations.toLocaleString()} key derivation rounds. Raising this makes a stolen copy harder to guess, and unlocking slightly slower.`}
           </p>
           {!strong && (
-            <button type="button" className="secondary" disabled={busy}
-              onClick={async () => { setBusy(true); await p.onStrengthen(); setBusy(false) }}>
-              {busy ? 'Re-encrypting…' : 'Strengthen encryption'}
-            </button>
+            <button type="button" className="secondary" onClick={p.onStrengthen}>Strengthen encryption…</button>
           )}
         </Section>
 

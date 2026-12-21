@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { decryptVault, encryptVault } from '../src/lib/crypto.ts'
+import { decryptVault, encryptVault, iterationsOf } from '../src/lib/crypto.ts'
 import { VaultSession } from '../src/lib/vaultSession.ts'
 import { checkServerUrl } from '../src/lib/syncApi.ts'
 import { makeApi, makeServer, makeStore } from './sync-support.mjs'
@@ -133,6 +133,75 @@ test('another account does not reuse sync history', async () => {
   await api.put(await encryptVault(PW, { items: [item('z')] }), null)
   await one.s.sync(api, 'other')
   assert.deepEqual(ids(one.s), ['a', 'b', 'z'])
+})
+test('a cloud copy restored from an older one does not delete newer entries', async () => {
+  const { server, devices: [one, two] } = await setup(Array.from({ length: 39 }, (_, i) => `e${i}`))
+  const old = server.db.prepare('SELECT * FROM vaults').get()
+  await one.s.update(add('new-1')); await one.s.update(add('new-2'))
+  await one.sync(); await two.sync()
+  server.db.prepare('UPDATE vaults SET encrypted_blob = ?, updated_at = ?').run(old.encrypted_blob, old.updated_at)
+  assert.deepEqual(await one.sync(), synced)
+  assert.deepEqual(await two.sync(), synced)
+  assert.equal(one.s.items.length, 41)
+  assert.deepEqual(ids(two.s), ids(one.s))
+})
+test('a strengthened vault is never weakened, and each device has to agree', async () => {
+  const { devices: [one, two], remote } = await setup()
+  const cloud = async () => iterationsOf((await remote()).blob)
+  await two.s.update(add('from-two')); await two.sync()
+  await one.s.strengthen()
+  assert.deepEqual(await one.sync(), synced)
+  assert.deepEqual([one.s.iterations, await cloud()], [600_000, 600_000])
+  await two.s.update(add('offline'))
+  const before = [await remote(), two.store.getItem(VAULT)]
+  assert.deepEqual(await two.sync(), { status: 'stronger-cloud' })
+  assert.deepEqual([await remote(), two.store.getItem(VAULT)], before)
+  await two.s.strengthen()
+  assert.deepEqual(await two.sync(), synced)
+  await one.sync()
+  assert.deepEqual(ids(one.s), ['a', 'b', 'from-two', 'offline'])
+  assert.deepEqual(ids(two.s), ids(one.s))
+  assert.equal(await cloud(), 600_000)
+})
+test('no failure while syncing loses an entry on either side', async () => {
+  const breaks = {
+    'offline before reading': (api) => ({ ...api, get: async () => { throw new TypeError('offline') } }),
+    'offline before saving': (api) => ({ ...api, put: async () => { throw new TypeError('offline') } }),
+    'saved, but the answer is lost': (api) => ({ ...api, put: async (...a) => { await api.put(...a); throw new TypeError('offline') } }),
+    'always beaten by another device': (api) => ({ ...api, put: async () => null }),
+    'cut-off cloud copy': (api) => ({ ...api, get: async () => { const r = await api.get(); return { ...r, blob: r.blob.slice(0, 200) } } }),
+    'damaged cloud copy': (api) => ({ ...api, get: async () => { const r = await api.get(); const b = JSON.parse(r.blob); return { ...r, blob: JSON.stringify({ ...b, data: b.data.slice(4) }) } } }),
+    'answer without a vault field': (api) => ({ ...api, get: async () => ({ conditional: true, version: null }) }),
+    'answer that is not from this server': (api) => ({ ...api, get: async () => ({ blob: undefined, version: null, conditional: false }) }),
+  }
+  await Promise.all(Object.entries(breaks).map(async ([name, wrap]) => {
+    const { api, remote, devices: [one, two] } = await setup()
+    await two.s.update(add('theirs')); await two.s.update(drop('b')); await two.sync()
+    await one.s.update(add('mine'))
+    const [cloud, disk] = [await remote(), one.store.getItem(VAULT)]
+    const result = await one.s.sync(wrap(api), 'account')
+    assert.notEqual(result.status, 'synced', name)
+    const local = (await decryptVault(PW, one.store.getItem(VAULT))).items.map((i) => i.id)
+    assert.ok(local.includes('mine') && local.includes('a'), name)
+    if (!/saving|answer is lost|beaten/.test(name)) assert.equal(one.store.getItem(VAULT), disk, name)
+    if (!/answer is lost/.test(name)) assert.deepEqual(await remote(), cloud, name)
+    assert.deepEqual(await one.sync(), synced, name)
+    assert.deepEqual(await two.sync(), synced, name)
+    assert.deepEqual(ids(one.s), ['a', 'mine', 'theirs'], name)
+    assert.deepEqual(ids(two.s), ids(one.s), name)
+  }))
+})
+test('a full disk during sync leaves the vault and the cloud as they were', async () => {
+  const { remote, devices: [one, two] } = await setup()
+  await two.s.update(add('theirs')); await two.sync()
+  const [cloud, disk] = [await remote(), one.store.getItem(VAULT)]
+  const { setItem } = one.store
+  one.store.setItem = () => { throw new Error('QuotaExceededError') }
+  assert.deepEqual(await one.sync(), { status: 'error' })
+  assert.deepEqual([await remote(), one.store.getItem(VAULT)], [cloud, disk])
+  one.store.setItem = setItem
+  assert.deepEqual(await one.sync(), synced)
+  assert.deepEqual(ids(one.s), ['a', 'b', 'theirs'])
 })
 test('server addresses must be https', () => {
   assert.equal(checkServerUrl('https://api.example.invalid/x/'), 'https://api.example.invalid')

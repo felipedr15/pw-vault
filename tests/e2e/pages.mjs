@@ -41,6 +41,9 @@ export const checkPages = (suiteName, sizes) => suite(suiteName, async ({ check,
       await audit(page, `${name} lock screen`)
       await unlock(page)
       for (const label of PAGES) { await go(page, label); await audit(page, `${name} ${label}`) }
+      await page.getByRole('button', { name: 'Strengthen encryption…' }).click()
+      await audit(page, `${name} strengthen`)
+      await page.getByRole('button', { name: 'Cancel' }).click()
       await go(page, 'All Items')
       await page.getByText('Synthetic mail').click()
       await audit(page, `${name} entry`)

@@ -6,7 +6,7 @@ Please do not describe a suspected vulnerability in a public issue. Use the **Re
 
 ## Design
 
-- **Vault:** AES-256-GCM with a random salt and IV for every save. The key comes from the master password through PBKDF2-SHA-256, with 250,000 iterations by default. A vault can be raised to 600,000. After that, only app versions that support it can open the vault.
+- **Vault:** AES-256-GCM with a random salt and IV for every save. The key comes from the master password through PBKDF2-SHA-256, with 250,000 iterations by default. A vault can be raised to 600,000. This needs explicit confirmation because it cannot be undone: afterwards, only app versions that support it can open the vault.
 - **Passkey unlock:** the WebAuthn PRF output is run through HKDF to make a key that wraps the master password.
 - **Attachments:** see [docs/ATTACHMENTS.md](docs/ATTACHMENTS.md).
 - **Randomness:** Web Crypto only, with rejection sampling.
@@ -19,6 +19,8 @@ Please do not describe a suspected vulnerability in a public issue. Use the **Re
 - A save must name the version it replaces. If another device saved first, the server refuses and the app merges, then tries again.
 - Merging is three-way, against the last version both sides shared. An entry disappears only if one side deleted it and the other left it alone. If both sides changed the same value, both versions are kept.
 - A sync that would delete more than half of the vault asks first.
+- A copy with weaker encryption never replaces a strengthened one.
+- If the server goes back to an older version, nothing counts as deleted.
 - A vault with a different master password never replaces the cloud copy.
 - The app keeps an encrypted copy of the vault from before sync last changed it.
 - Session tokens are stored hashed. Disconnecting ends the session on the server.

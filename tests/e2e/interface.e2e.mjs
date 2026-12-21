@@ -47,10 +47,21 @@ await suite('interface', async ({ check, openProfile, origin }) => {
     assert.equal(await page.getByLabel('Title').inputValue(), 'Half typed')
     await page.keyboard.press('Escape')
   })
-  await check('strengthening the encryption keeps every entry, and a wrong password still fails', async () => {
+  await check('strengthening the encryption needs two confirmations, keeps every entry, and a wrong password still fails', async () => {
     await go(page, 'Settings')
-    page.once('dialog', (d) => d.accept())
-    await page.getByRole('button', { name: 'Strengthen encryption' }).click()
+    const original = (await main.store())[VAULT]
+    await page.getByRole('button', { name: 'Strengthen encryption…' }).click()
+    const confirm = page.getByRole('button', { name: 'Strengthen permanently' })
+    assert.ok(await confirm.isDisabled())
+    await page.getByLabel('I have a current backup').check()
+    assert.ok(await confirm.isDisabled())
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    assert.equal((await main.store())[VAULT], original)
+    await page.getByRole('button', { name: 'Strengthen encryption…' }).click()
+    assert.ok(!await page.getByLabel('I have a current backup').isChecked())
+    await page.getByLabel('I have a current backup').check()
+    await page.getByLabel('I understand that this cannot be undone').check()
+    await confirm.click()
     await page.getByText('Strong: 600,000').waitFor()
     const stored = (await main.store())[VAULT]
     assert.deepEqual((await decryptVault(PASSWORD, stored)).items, items)

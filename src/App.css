@@ -808,6 +808,13 @@ label {
   color: var(--warning);
 }
 
+.consequences {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 0.35rem;
+}
+
 .check {
   display: flex;
   align-items: center;

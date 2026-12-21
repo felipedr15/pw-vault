@@ -39,6 +39,15 @@ Branch `feature/vault-phases-2-5`, based on the live commit `5a4ace5`. Local onl
 - The web app manifest has a fixed `id` equal to the previous implicit one, so installed apps stay the same app. It also adds shortcuts to the generator and the BitLocker page.
 - `/.well-known/` no longer returns the app page. Verifying the Android app still needs the `assetlinks.json` file described in the [roadmap](ROADMAP.md).
 
+## Release review
+
+- Strengthening the encryption cannot be undone, so it now needs two explicit confirmations and offers a backup first. It is confirmed on each device: until then, a device pauses sync and does not weaken the cloud copy.
+- If the server is ever restored from an older copy, entries missing there are kept, not treated as deleted.
+- Sync was tested against failures at every step: no connection, a lost answer, a full disk, and a damaged or cut-off cloud copy.
+
 ## Release order
 
-The Worker and the site can be released in either order. Until both are out, sync pauses and does not risk an overwrite: the new app does not write to the old Worker, and the new Worker refuses saves from the old app. The database schema is unchanged.
+1. Release the site and open it on every device, so that each one updates. Sync pauses.
+2. Release the Worker. Sync starts again.
+
+The Worker goes last because it refuses saves from the earlier app. The first sync after the update has no shared history yet, so an entry that differs between devices is kept twice, one marked "conflict copy", and an entry deleted on only one device comes back. The database schema is unchanged.
