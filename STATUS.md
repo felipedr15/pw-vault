@@ -1,6 +1,6 @@
 # Status
 
-Branch `feature/vault-phases-2-5`, based on the live commit `5a4ace5`. Local only: nothing here is pushed or deployed.
+Phases 2 to 5 are complete. The site is released first and the sync Worker second: see [Release order](#release-order).
 
 ## Phase 2: credential management
 
@@ -57,3 +57,13 @@ Branch `feature/vault-phases-2-5`, based on the live commit `5a4ace5`. Local onl
 2. Release the Worker. Sync starts again.
 
 The Worker goes last because it refuses saves from the earlier app. The first sync after the update has no shared history yet, so an entry that differs between devices is kept twice, one marked "conflict copy", and an entry deleted on only one device comes back. The database schema is unchanged.
+
+## Known limitations
+
+- **Attachments do not sync.** Another device lists a synced entry's files but cannot open them until a backup that holds them is restored there. Backups carry the files. See [docs/ATTACHMENTS.md](docs/ATTACHMENTS.md).
+- **Passkey unlock needs the WebAuthn PRF extension** in both the browser and the passkey provider. Where it is missing, the app says so and the master password still works.
+- **The stronger encryption setting is not offered yet.** Vaults keep 250,000 PBKDF2 iterations.
+- **Strength is an estimate.** Passwords are not checked against lists of leaked passwords.
+- **The Android app shows the browser's address bar** until `assetlinks.json` is published.
+- **Accessibility** is checked automatically against WCAG 2.2 AA in every theme and width. A full screen-reader review has not been done.
+- **The first sync after this update** keeps differing entries twice and brings back entries deleted on only one device, as described under [Release order](#release-order).
