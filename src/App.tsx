@@ -7,6 +7,7 @@ import { STORAGE_KEY, SYNC_KEY, WEBAUTHN_KEY, isPhone } from './lib/constants'
 import { decryptVault, encryptVault } from './lib/crypto'
 import { isWebAuthnAvailable, registerWebAuthn, unlockMasterPasswordWithWebAuthn } from './lib/webauthn'
 import { copyToClipboard, lazyLoadXLSX, normalizeHeader, toText } from './lib/utils'
+import { mergeRestoredItems } from './lib/restore'
 import { useTheme } from './hooks/useTheme'
 import { useAutoLock } from './hooks/useAutoLock'
 
@@ -488,17 +489,9 @@ function App() {
       }
       const restoredItems = (await decryptVault(masterPassword, data.vaultBlob)).items
       if (!Array.isArray(restoredItems)) { setImportStatus('Invalid backup file format.'); return }
-      const normalized = restoredItems.map((item) => ({ ...item, tags: item.tags ?? [] }))
-      const existingByKey = new Map(
-        items.map((item) => [`${item.title.toLowerCase()}|${item.username.toLowerCase()}|${item.website.toLowerCase()}`, item]),
-      )
-      for (const importedItem of normalized) {
-        const key = `${importedItem.title.toLowerCase()}|${importedItem.username.toLowerCase()}|${importedItem.website.toLowerCase()}`
-        existingByKey.set(key, importedItem)
-      }
-      const merged = Array.from(existingByKey.values())
+      const merged = mergeRestoredItems(items, restoredItems)
       await persistItems(merged)
-      setImportStatus(`Restored ${normalized.length} entries.`)
+      setImportStatus(`Restored ${restoredItems.length} entries.`)
       setToast('Restore complete')
     } catch { setImportStatus('Restore failed: invalid, corrupted, or wrong-password backup file.') }
     finally { event.target.value = '' }
