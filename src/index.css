@@ -5,6 +5,11 @@
   --muted: #4d5f78;
   --brand: #0d80c6;
   --brand-hover: #0a6bab;
+  /* Dark enough for white text on it in both themes. */
+  --brand-strong: #0a6bab;
+  --panel: #ffffff;
+  --success-ink: #1f7a47;
+  color-scheme: light;
   --line: #cfdae7;
   --card-bg: rgba(255, 255, 255, 0.94);
   --card-bg-end: rgba(255, 255, 255, 0.75);
@@ -17,9 +22,9 @@
   --modal-overlay: rgba(10, 33, 62, 0.45);
   --secondary-bg: #f4f7fb;
   --secondary-ink: #0e243f;
-  --danger: #d11f4f;
+  --danger: #c01a45;
   --success: #3ea76a;
-  --warning: #b45309;
+  --warning: #97450a;
   --warning-bg: #fef3c7;
   font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
   line-height: 1.4;
@@ -37,6 +42,10 @@
   --muted: #8899ab;
   --brand: #38a3db;
   --brand-hover: #4fb8ed;
+  --brand-strong: #16719f;
+  --panel: #162130;
+  --success-ink: #4fd88a;
+  color-scheme: dark;
   --line: #2a3a4e;
   --card-bg: rgba(22, 33, 48, 0.94);
   --card-bg-end: rgba(22, 33, 48, 0.75);

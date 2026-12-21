@@ -46,11 +46,11 @@ export function LockScreen({
   }
 
   return (
-    <div className="lock-screen">
+    <main className="lock-screen">
       <div className="card lock-card">
         <div className="lock-brand">
-          <img src="/app-icon.svg" alt="Password Vault" className="lock-brand-icon" width="72" height="72" />
-          <h1>Password Vault</h1>
+          <img src="/app-icon.svg" alt="" className="lock-brand-icon" width="72" height="72" />
+          <h1>MDLO Vault</h1>
         </div>
         {!hasVault ? (
           <form onSubmit={handleCreate} className="stack">
@@ -70,7 +70,7 @@ export function LockScreen({
             <h2>Unlock vault</h2>
             {webauthnAvailable && (
               <button type="button" className="biometric-btn" onClick={onUnlockBiometric}>
-                <span className="biometric-icon">🔓</span>
+                <span className="biometric-icon" aria-hidden="true">🔓</span>
                 Unlock with Biometric
               </button>
             )}
@@ -81,8 +81,8 @@ export function LockScreen({
             <button type="submit">Unlock</button>
           </form>
         )}
-        {displayError && <p className="error">{displayError}</p>}
+        {displayError && <p className="error" role="alert">{displayError}</p>}
       </div>
-    </div>
+    </main>
   )
 }

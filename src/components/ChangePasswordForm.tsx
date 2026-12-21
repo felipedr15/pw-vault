@@ -44,7 +44,8 @@ export function ChangePasswordForm({ onSubmit, onCancel }: ChangePasswordFormPro
       <h2>Change Master Password</h2>
       <p className="sync-note">
         This will re-encrypt your entire vault with the new password.
-        Make sure you remember it — there is no recovery option.
+        Passkey unlock is turned off until you set it up again. Backups you already
+        saved still need the old password. There is no way to recover a forgotten one.
       </p>
       <label>
         Current password

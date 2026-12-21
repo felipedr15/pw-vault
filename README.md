@@ -1,16 +1,17 @@
-# Password Vault
+# MDLO Password Vault
 
-A mobile-friendly password manager web app with local encrypted storage.
+An installable password manager that encrypts everything on the device.
 
 ## Features
 
-- Master password setup and unlock
-- AES-GCM encrypted vault in browser localStorage
-- Add, edit, delete entries
-- Strong password generator
-- Copy username/password buttons
-- Search entries
-- Auto-lock timer
+- Logins, BitLocker keys, MFA recovery codes, API credentials, licenses, notes, backup passwords, Wi-Fi and signing keys
+- Encrypted file attachments
+- Password, passphrase and PIN generator, with strength and reuse checks
+- Passkey unlock and automatic locking
+- Encrypted backups that can be checked before they are needed
+- Optional encrypted sync that merges changes from several devices
+
+See [SECURITY.md](SECURITY.md), [ROADMAP.md](ROADMAP.md), [STATUS.md](STATUS.md) and [docs/TESTING.md](docs/TESTING.md).
 
 ## Run
 
@@ -83,9 +84,8 @@ The local worker runs at `http://localhost:8787` by default.
 
 Set `ALLOWED_ORIGIN` in `wrangler.toml` (or via the Cloudflare dashboard) to restrict CORS to your deployed frontend domain in production.
 
-## Security Notes
+## Good to know
 
-- The vault data is encrypted using the Web Crypto API and a key derived from your master password (PBKDF2 + AES-GCM).
-- Data is stored only in this browser on this device.
-- If you lose your master password, the data cannot be recovered.
-- For clipboard copy to work reliably, run in a secure context (localhost or HTTPS).
+- Data stays in this browser on this device unless you turn on sync. Clearing site data deletes the vault, so keep a backup.
+- A forgotten master password cannot be recovered.
+- Attached files are not synchronized. Export includes them.
