@@ -1111,3 +1111,46 @@ button.item-card-left:hover {
 .star:hover {
   background: var(--tag-bg);
 }
+
+/* ── Generator ── */
+
+.segmented {
+  display: flex;
+  gap: 0.35rem;
+}
+
+.segmented button {
+  flex: 1;
+}
+
+.generated {
+  display: block;
+  padding: 0.9rem;
+  min-height: 3.2rem;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--input-bg);
+  font-size: 1.1rem;
+  user-select: all;
+}
+
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.checks select {
+  width: auto;
+}
+
+.field .generator {
+  padding: 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+input[type='range'] {
+  padding: 0;
+  accent-color: var(--brand);
+}

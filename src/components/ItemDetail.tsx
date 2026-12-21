@@ -7,6 +7,7 @@ import { getPasswordAge, safeUrl } from '../lib/utils'
 
 type ItemDetailProps = {
   item: VaultItem
+  reusedBy: string[]
   onEdit: (item: VaultItem) => void
   onDelete: (id: string, title: string) => void
   onCopy: (value: string, label: string) => void
@@ -43,7 +44,7 @@ function FieldRow({ def, value, onCopy }: FieldRowProps) {
   )
 }
 
-export function ItemDetail({ item, onEdit, onDelete, onCopy, onDownload }: ItemDetailProps) {
+export function ItemDetail({ item, reusedBy, onEdit, onDelete, onCopy, onDownload }: ItemDetailProps) {
   const type = typeOf(item)
   const age = getPasswordAge(item)
   const files = item.attachments ?? []
@@ -84,6 +85,7 @@ export function ItemDetail({ item, onEdit, onDelete, onCopy, onDownload }: ItemD
         </div>
       )}
       {item.password && age > 180 && <p className="age-warning">Password not changed in {age} days</p>}
+      {reusedBy.length > 0 && <p className="age-warning">Same password as {reusedBy.join(', ')}</p>}
       <p className="updated">Updated {new Date(item.updatedAt).toLocaleString()}</p>
       <div className="inline">
         <button type="button" onClick={() => onEdit(item)}>Edit</button>

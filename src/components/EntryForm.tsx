@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import type { ChangeEvent, FormEvent, KeyboardEvent } from 'react'
-import type { EntryFormData, PreparedAttachment } from '../types'
+import type { EntryFormData, PreparedAttachment, VaultItem } from '../types'
 import { ENTRY_TYPES, fieldsFor, getField, missingField, setField, typeOf } from '../lib/entryTypes'
 import { encryptAttachment, formatSize } from '../lib/attachments'
+import { entriesUsing } from '../lib/reuse'
 import { TAG_OPTIONS } from '../lib/constants'
 import { FieldInput } from './FieldInput'
 
@@ -10,11 +11,13 @@ type EntryFormProps = {
   mode: 'add' | 'edit'
   initialData: EntryFormData
   knownTags: string[]
+  items: VaultItem[]
+  editingId: string | null
   onSave: (data: EntryFormData, newFiles: PreparedAttachment[]) => Promise<void>
   onCancel: () => void
 }
 
-export function EntryForm({ mode, initialData, knownTags, onSave, onCancel }: EntryFormProps) {
+export function EntryForm({ mode, initialData, knownTags, items, editingId, onSave, onCancel }: EntryFormProps) {
   const [form, setForm] = useState<EntryFormData>(initialData)
   const [newFiles, setNewFiles] = useState<PreparedAttachment[]>([])
   const [customTagInput, setCustomTagInput] = useState('')
@@ -86,6 +89,7 @@ export function EntryForm({ mode, initialData, knownTags, onSave, onCancel }: En
       </label>
       {fieldsFor(form).map((field) => (
         <FieldInput key={field.key} def={field} entryType={form.type} value={getField(form, field.key)}
+          usedBy={field.generate ? entriesUsing(items, getField(form, field.key), editingId ?? undefined).map((i) => i.title) : []}
           onChange={(value) => setForm((current) => setField(current, field.key, value))} />
       ))}
       <label>

@@ -15,3 +15,9 @@ Branch `feature/vault-phases-2-5`, based on the live commit `5a4ace5`. Local onl
 - That first save keeps the original encrypted vault under `password_vault_pre_v2_backup`.
 - New data is held in optional properties. The previous release can open the vault and keeps them when it edits an entry.
 - Backups without attachments keep the version 2 format. Backups with attachments are version 3, and the previous release can still restore their entries, without the files.
+
+## Phase 3: generator
+
+- Passwords of 8 to 64 characters with selectable character kinds, custom symbols, excluded characters and look-alike avoidance. Passphrases of 4 to 12 words from the EFF large wordlist. PINs of 4 to 12 digits that skip runs such as `1234`.
+- Available on its own and inside every password field. A value can be saved straight into a new entry.
+- Strength feedback and reuse detection run on the device only. Strength is an estimate and does not check for leaked passwords.

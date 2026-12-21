@@ -8,6 +8,7 @@ type TopBarProps = {
   lockMinutes: number
   onLockMinutesChange: (value: number) => void
   onAdd: () => void
+  onGenerate: () => void
 }
 
 export function TopBar({
@@ -18,6 +19,7 @@ export function TopBar({
   lockMinutes,
   onLockMinutesChange,
   onAdd,
+  onGenerate,
 }: TopBarProps) {
   return (
     <header className="top-bar">
@@ -42,6 +44,7 @@ export function TopBar({
         <option value={15}>15 min</option>
         <option value={30}>30 min</option>
       </select>
+      <button type="button" className="secondary add-btn" onClick={onGenerate}>Generator</button>
       <button type="button" className="add-btn" onClick={onAdd}>+ Add</button>
     </header>
   )

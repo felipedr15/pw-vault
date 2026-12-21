@@ -10,6 +10,7 @@ import { copyToClipboard, lazyLoadXLSX, saveAs } from './lib/utils'
 import { countReplaced, mergeRestoredItems } from './lib/restore'
 import { VAULT_SCHEMA, applyForm, normalizeItem, toFormData } from './lib/entryTypes'
 import { countBy, filterItems } from './lib/filter'
+import { reuseGroups } from './lib/reuse'
 import { itemsFromGrid, mergeImportedItems } from './lib/importRows'
 import { attachmentsOf, decryptAttachment } from './lib/attachments'
 import { deleteFiles, loadFile, saveFiles } from './lib/attachmentStore'
@@ -26,6 +27,7 @@ import { EntryForm } from './components/EntryForm'
 import { SyncPanel } from './components/SyncPanel'
 import { Modal } from './components/Modal'
 import { ChangePasswordForm } from './components/ChangePasswordForm'
+import { Generator } from './components/Generator'
 import { RecoveryExportForm } from './components/RecoveryExportForm'
 
 const readItems = (payload: VaultPayload) => (payload.items ?? []).map(normalizeItem)
@@ -48,6 +50,7 @@ function App() {
   const [modalMode, setModalMode] = useState<ModalMode>(null)
   const [selectedItem, setSelectedItem] = useState<VaultItem | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [draftPassword, setDraftPassword] = useState('')
   const [syncConfig, setSyncConfig] = useState<SyncConfig | null>(() => {
     try {
       const stored = localStorage.getItem(SYNC_KEY)
@@ -73,6 +76,7 @@ function App() {
     setItems([])
     setEnvelope({})
     setEditingId(null)
+    setDraftPassword('')
     setQuery('')
     setImportStatus('')
     setSyncStatus('idle')
@@ -322,6 +326,7 @@ function App() {
     setModalMode(null)
     setSelectedItem(null)
     setEditingId(null)
+    setDraftPassword('')
   }, [])
 
   const handleSaveEntry = async (formData: EntryFormData, newFiles: PreparedAttachment[]) => {
@@ -381,6 +386,11 @@ function App() {
   const openAddForm = () => {
     setEditingId(null)
     setModalMode('add')
+  }
+
+  const saveGenerated = (value: string) => {
+    setDraftPassword(value)
+    openAddForm()
   }
 
   const openItemDetail = (item: VaultItem) => {
@@ -543,6 +553,14 @@ function App() {
     [items, query, selectedCategory, sortOrder],
   )
   const counts = useMemo(() => countBy(items), [items])
+  const reusedBy = useMemo(() => selectedItem
+    ? [...new Set(reuseGroups(items).filter((g) => g.some((i) => i.id === selectedItem.id)).flat()
+      .filter((i) => i.id !== selectedItem.id).map((i) => i.title))]
+    : [], [items, selectedItem])
+  const newForm = {
+    ...toFormData(undefined, !draftPassword && selectedCategory.startsWith('type:') ? selectedCategory.slice(5) : undefined),
+    password: draftPassword,
+  }
 
   // ── Render ──
 
@@ -599,6 +617,7 @@ function App() {
               lockMinutes={lockMinutes}
               onLockMinutesChange={setLockMinutes}
               onAdd={openAddForm}
+              onGenerate={() => setModalMode('generator')}
             />
 
             <div className="main-content">
@@ -644,6 +663,7 @@ function App() {
           {modalMode === 'view' && selectedItem && (
             <ItemDetail
               item={selectedItem}
+              reusedBy={reusedBy}
               onEdit={startEditEntry}
               onDelete={deleteEntry}
               onCopy={(value, label) => copyText(value, `${label} copied`)}
@@ -653,12 +673,19 @@ function App() {
           {(modalMode === 'add' || modalMode === 'edit') && (
             <EntryForm
               mode={modalMode}
-              initialData={toFormData(modalMode === 'edit' && selectedItem ? selectedItem : undefined,
-                selectedCategory.startsWith('type:') ? selectedCategory.slice(5) : undefined)}
+              initialData={modalMode === 'edit' && selectedItem ? toFormData(selectedItem) : newForm}
               knownTags={Object.keys(counts.tags)}
+              items={items}
+              editingId={editingId}
               onSave={handleSaveEntry}
               onCancel={closeModal}
             />
+          )}
+          {modalMode === 'generator' && !isLocked && (
+            <>
+              <h2>Generator</h2>
+              <Generator useLabel="Save as new entry" onUse={saveGenerated} onCopy={(value) => copyText(value, 'Copied')} />
+            </>
           )}
           {modalMode === 'recovery-export' && !isLocked && webauthnAvailable && (
             <RecoveryExportForm attachments={attachmentsOf(items)} onCancel={closeModal} />

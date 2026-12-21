@@ -16,5 +16,6 @@ The browser suites need Google Chrome and a current build. Each uses throwaway p
 | --- | --- |
 | `tests/e2e/recovery.e2e.mjs` | Recovery Export and restore |
 | `tests/e2e/entries.e2e.mjs` | Opening a version 1 vault, typed entries, attachments, search, export, restore, import |
+| `tests/e2e/generator.e2e.mjs` | Generator options, saving into entries, reuse warnings |
 
 Not covered by automation: a physical Android device, the installed Android app, and the live sync service.
