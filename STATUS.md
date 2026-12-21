@@ -30,6 +30,15 @@ Branch `feature/vault-phases-2-5`, based on the live commit `5a4ace5`. Local onl
 - Website icons are drawn locally. A content security policy blocks outside scripts and connections.
 - `xlsx` comes from its maintainer's own server, because the npm copy no longer gets fixes. `npm audit` reports nothing in code that ships to users.
 
-### Release order
+## Phase 5: interface
+
+- A dashboard shows weak, reused, old and expiring entries and entries that are not backed up. Each tile opens the list of affected entries.
+- Separate pages for BitLocker keys (searchable by key ID), the generator, and security and settings.
+- A side menu on wide screens and a bottom bar on phones. Every page is checked in light and dark themes from 320 to 1280 pixels wide.
+- Dialogs keep keyboard focus and close with Escape. An automated WCAG 2.2 AA check finds no problems. It does not replace a test with a screen reader.
+- The web app manifest has a fixed `id` equal to the previous implicit one, so installed apps stay the same app. It also adds shortcuts to the generator and the BitLocker page.
+- `/.well-known/` no longer returns the app page. Verifying the Android app still needs the `assetlinks.json` file described in the [roadmap](ROADMAP.md).
+
+## Release order
 
 The Worker and the site can be released in either order. Until both are out, sync pauses and does not risk an overwrite: the new app does not write to the old Worker, and the new Worker refuses saves from the old app. The database schema is unchanged.

@@ -1,6 +1,6 @@
-import { readFile } from 'node:fs/promises'
 import { decryptVault, encryptVault } from '../../src/lib/crypto.ts'
-import { PASSWORD, VAULT, assert, createVault, restore, suite, unlock } from './harness.mjs'
+import { PASSWORD, VAULT, assert, createVault, go, restore, suite, unlock } from './harness.mjs'
+import { contents } from './environment.mjs'
 
 const legacy = Array.from({ length: 39 }, (_, i) => ({ id: `id-${i}`, title: `Legacy ${String(i).padStart(2, '0')}`, username: `user${i}`, password: `fake-${i}`, website: '', notes: '', tags: i % 2 ? ['Work'] : [], updatedAt: '2026-01-01T00:00:00Z', ...(i === 3 ? { future: { keep: true } } : {}) }))
 const KEY = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => String(n * 11).padStart(6, '0')).join('-')
@@ -68,7 +68,7 @@ await suite('entries', async ({ check, openProfile }) => {
     await page.getByText('Synthetic signing key').click()
     const waiting = page.waitForEvent('download')
     await page.getByRole('button', { name: 'Download release.keystore' }).click()
-    assert.deepEqual(await readFile(await (await waiting).path()), FILE)
+    assert.deepEqual(await contents(waiting), FILE)
     await page.getByRole('button', { name: 'Close', exact: true }).click()
   })
   await check('search and filters', async () => {
@@ -77,16 +77,17 @@ await suite('entries', async ({ check, openProfile }) => {
     await page.getByPlaceholder('Search entries…').fill(KEY)
     await page.getByText('0 of 41 entries').waitFor()
     await page.getByPlaceholder('Search entries…').fill('')
-    await page.getByRole('button', { name: /BitLocker keys/ }).click()
+    await page.getByLabel('Filters').getByRole('button', { name: /BitLocker keys/ }).click()
     await page.getByText('1 of 41 entries').waitFor()
-    await page.getByRole('button', { name: /# Work/ }).click()
+    await page.getByLabel('Filters').getByRole('button', { name: /# Work/ }).click()
     await page.getByText('19 of 41 entries').waitFor()
-    await page.getByRole('button', { name: /All Items/ }).click()
+    await go(page, 'All Items')
   })
   await check('export and restore into a new profile keeps entries and files', async () => {
     const waiting = page.waitForEvent('download')
+    await go(page, 'Settings')
     await page.getByRole('button', { name: 'Export', exact: true }).click()
-    backup = await readFile(await (await waiting).path())
+    backup = await contents(waiting)
     assert.ok(!backup.includes('release.keystore'))
     const fresh = await openProfile()
     await createVault(fresh.page)
@@ -98,7 +99,7 @@ await suite('entries', async ({ check, openProfile }) => {
     await fresh.page.getByText('Synthetic signing key').click()
     const file = fresh.page.waitForEvent('download')
     await fresh.page.getByRole('button', { name: 'Download release.keystore' }).click()
-    assert.deepEqual(await readFile(await (await file).path()), FILE)
+    assert.deepEqual(await contents(file), FILE)
     await fresh.context.close()
   })
   await check('spreadsheet import adds and never replaces', async () => {

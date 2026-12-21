@@ -1,15 +1,9 @@
 // End-to-end Recovery Export and restore, using synthetic data only.
 // Runs against the production build in throwaway headless Chrome profiles.
-//   npm run build && npm i --no-save playwright-core && node tests/e2e/recovery.e2e.mjs
-// PLAYWRIGHT_CORE may point to a playwright-core entry file outside the repo.
+// See docs/TESTING.md.
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { pathToFileURL } from 'node:url'
-import { preview } from 'vite'
+import { connect, contents } from './environment.mjs'
 import { decryptVault, encryptVault } from '../../src/lib/crypto.ts'
-
-const core = process.env.PLAYWRIGHT_CORE
-const { chromium } = await import(core ? pathToFileURL(core).href : 'playwright-core')
 
 const OLD = 'synthetic-old-master-only'
 const NEW = 'synthetic-new-recovery-only'
@@ -24,9 +18,7 @@ const items = [
 ]
 const originalBlob = await encryptVault(OLD, { items })
 
-const server = await preview({ preview: { port: 4179, strictPort: true, host: 'localhost' }, logLevel: 'error' })
-const ORIGIN = 'http://localhost:4179'
-const browser = await chromium.launch({ channel: 'chrome', headless: true })
+const { origin: ORIGIN, browser, stop } = await connect()
 let failures = 0
 const check = async (name, fn) => {
   try { await fn(); console.log(`PASS ${name}`) }
@@ -38,7 +30,7 @@ async function openProfile(seed = {}) {
   const requests = []
   await context.route((url) => url.origin !== ORIGIN && url.protocol.startsWith('http'), (route) => {
     requests.push(`${route.request().method()} ${new URL(route.request().url()).origin}`)
-    return route.request().url().includes('sync.invalid')
+    return route.request().url().includes('api.mdlo.dev')
       ? route.fulfill({ json: { blob: null, updatedAt: '2026-01-01T00:00:00.000Z', conditionalWrites: true }, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' } })
       : route.abort()
   })
@@ -56,9 +48,16 @@ async function openProfile(seed = {}) {
 const unlock = async (page, password) => {
   await page.getByLabel('Master password').fill(password)
   await page.getByRole('button', { name: 'Unlock', exact: true }).click()
-  await page.getByText('All Items').waitFor()
+  await go(page, 'All Items')
+}
+const go = (page, name) => page.getByRole('button', { name, exact: true }).click()
+const unlockWithPasskey = async (page) => {
+  await page.getByRole('button', { name: 'Unlock with Biometric' }).click()
+  await go(page, 'All Items')
+  await page.getByText('4 entries').waitFor()
 }
 const openExport = async (page, a = NEW, b = a) => {
+  await go(page, 'Settings')
   await page.getByRole('button', { name: 'Recovery Export' }).click()
   await page.getByLabel('New recovery password').fill(a)
   await page.getByLabel('Confirm recovery password').fill(b)
@@ -92,21 +91,22 @@ try {
 
   await unlock(page, OLD)
   await check('Recovery Export is hidden when no passkey is registered', async () => {
+    await go(page, 'Settings')
+    await page.getByRole('button', { name: 'Set up Biometric' }).waitFor()
     assert.equal(await page.getByRole('button', { name: 'Recovery Export' }).count(), 0)
   })
   await page.getByRole('button', { name: 'Set up Biometric' }).click()
   await page.getByRole('button', { name: 'Recovery Export' }).waitFor()
 
   // Turn sync on (mock endpoint) so any accidental upload would be seen, then unlock with the passkey.
-  await page.evaluate(() => localStorage.setItem('password_vault_sync_v1', JSON.stringify({ workerUrl: 'https://sync.invalid', token: 'synthetic', username: 'synthetic' })))
+  await page.evaluate(() => localStorage.setItem('password_vault_sync_v1', JSON.stringify({ workerUrl: 'https://api.mdlo.dev', token: 'synthetic', username: 'synthetic' })))
   await page.reload()
   const pushed = page.waitForResponse((r) => r.request().method() === 'PUT')
-  await page.getByRole('button', { name: 'Unlock with Biometric' }).click()
-  await page.getByText('4 entries').waitFor()
+  await unlockWithPasskey(page)
   await pushed
   await page.waitForFunction(() => localStorage.getItem('password_vault_sync_state_v1'))
   const before = await main.store()
-  const syncCalls = () => main.requests.filter((r) => r.includes('sync.invalid')).length
+  const syncCalls = () => main.requests.filter((r) => r.includes('api.mdlo.dev')).length
   let syncBefore = syncCalls()
   assert.ok(syncBefore > 0, 'sync mock must be exercised')
   const unchanged = async () => {
@@ -154,8 +154,7 @@ try {
     assert.equal(await page.getByRole('heading', { name: 'Recovery Export' }).count(), 0)
     assert.deepEqual(await main.store(), before)
   })
-  await page.getByRole('button', { name: 'Unlock with Biometric' }).click()
-  await page.getByText('4 entries').waitFor()
+  await unlockWithPasskey(page)
   await page.waitForTimeout(500)
 
   let restoreData
@@ -165,7 +164,7 @@ try {
     await page.getByText('Verified backup of 4 entries').waitFor()
     const waiting = page.waitForEvent('download')
     await page.getByRole('link', { name: 'Download recovery backup' }).click()
-    restoreData = await readFile(await (await waiting).path())
+    restoreData = await contents(waiting)
     const text = restoreData.toString('utf8')
     const backup = JSON.parse(text)
     assert.deepEqual(await decryptVault(NEW, backup.vaultBlob), { items })
@@ -179,8 +178,7 @@ try {
   })
   await check('original vault still unlocks with the original passkey', async () => {
     await page.reload()
-    await page.getByRole('button', { name: 'Unlock with Biometric' }).click()
-    await page.getByText('4 entries').waitFor()
+    await unlockWithPasskey(page)
     assert.equal((await main.store())[KEY], before[KEY])
     assert.equal((await main.store())[VAULT], before[VAULT])
   })
@@ -201,6 +199,7 @@ try {
     await p.getByLabel('Master password').fill(password)
     await p.getByLabel('Confirm password').fill(password)
     await p.getByRole('button', { name: 'Create Vault' }).click()
+    await go(p, 'All Items')
     await p.getByText('0 entries').waitFor()
   }
   const restore = (p) => p.locator('input[accept=".json"]').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: restoreData })
@@ -232,8 +231,7 @@ try {
   })
   console.log(`External origins contacted (blocked): ${[...new Set(main.requests)].join(', ')}`)
 } finally {
-  await browser.close()
-  await server.close()
+  await stop()
 }
-console.log(failures ? `${failures} FAILED` : 'ALL PASSED')
+console.log(failures ? `${failures} FAILED` : 'recovery: ALL PASSED')
 process.exit(failures ? 1 : 0)

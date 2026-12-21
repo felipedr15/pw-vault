@@ -10,7 +10,13 @@ npm i --no-save playwright-core
 npm run test:e2e        # browser suites, run in parallel against dist/
 ```
 
-The browser suites need Google Chrome and a current build. Each uses throwaway profiles and blocks and records every outside request. They are served with the production headers from `vercel.json`, except the recovery suite. `PLAYWRIGHT_CORE` can point to a `playwright-core` entry file outside the repository.
+The browser suites need Google Chrome and a current build. Each uses throwaway profiles and blocks and records every outside request. They share one browser and one local server that sends the production headers from `vercel.json`.
+
+Optional settings:
+
+- `PLAYWRIGHT_CORE`: a `playwright-core` entry file outside the repository.
+- `AXE_PATH`: an `axe.min.js` file from [axe-core](https://github.com/dequelabs/axe-core). Without it, the page suites check only the layout.
+- `SCREENSHOTS`: a folder for a picture of every page.
 
 | Suite | Covers |
 | --- | --- |
@@ -19,5 +25,7 @@ The browser suites need Google Chrome and a current build. Each uses throwaway p
 | `tests/e2e/generator.e2e.mjs` | Generator options, saving into entries, reuse warnings |
 | `tests/e2e/sync.e2e.mjs` | Two devices against the real Worker code on local SQLite: merging, conflicts, mismatched passwords |
 | `tests/e2e/security.e2e.mjs` | Content security policy, fresh sign-in, backup check, two tabs, locking on waking |
+| `tests/e2e/interface.e2e.mjs` | Dashboard, BitLocker page, settings, navigation and keyboard use |
+| `tests/e2e/pages-*.e2e.mjs` | Every page on desktop and phone sizes, light and dark: fit and accessibility |
 
 Not covered by automation: a physical Android device, the installed Android app, and the live sync service.

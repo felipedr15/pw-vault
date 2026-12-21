@@ -3,7 +3,7 @@ import type { ChangeEvent } from 'react'
 import './App.css'
 
 import type { AttachmentMeta, BeforeInstallPromptEvent, EntryFormData, ModalMode, PreparedAttachment, SortOrder, SyncConfig, VaultItem, VaultPayload } from './types'
-import { LAST_BACKUP_KEY, STORAGE_KEY, SYNC_KEY, WEBAUTHN_KEY, isPhone } from './lib/constants'
+import { LAST_BACKUP_KEY, LOCK_KEY, PRE_SYNC_KEY, PRE_UPGRADE_KEY, STORAGE_KEY, SYNC_KEY, WEBAUTHN_KEY, isPhone } from './lib/constants'
 import { decryptVault } from './lib/crypto'
 import { VaultSession } from './lib/vaultSession'
 import type { SyncResult } from './lib/vaultSession'
@@ -12,7 +12,9 @@ import { applyEdit } from './lib/merge'
 import { isWebAuthnAvailable, registerWebAuthn, unlockMasterPasswordWithWebAuthn } from './lib/webauthn'
 import { copyToClipboard, lazyLoadXLSX, saveAs } from './lib/utils'
 import { countReplaced, mergeRestoredItems } from './lib/restore'
-import { applyForm, readItems, toFormData, typeOf } from './lib/entryTypes'
+import { ENTRY_TYPES, applyForm, readItems, toFormData, typeOf } from './lib/entryTypes'
+import { HEALTH_CHECKS, vaultHealth } from './lib/health'
+import type { HealthCheck } from './lib/health'
 import { countBy, filterItems } from './lib/filter'
 import { reuseGroups } from './lib/reuse'
 import { itemsFromGrid, mergeImportedItems } from './lib/importRows'
@@ -25,6 +27,12 @@ import { useAutoLock } from './hooks/useAutoLock'
 
 import { LockScreen } from './components/LockScreen'
 import { Sidebar } from './components/Sidebar'
+import type { View } from './components/Sidebar'
+import { FilterChips } from './components/FilterChips'
+import { Dashboard } from './components/Dashboard'
+import { BitLockerPage } from './components/BitLockerPage'
+import { SettingsPage } from './components/SettingsPage'
+import type { SafetyCopy } from './components/SettingsPage'
 import { TopBar } from './components/TopBar'
 import { ItemCard } from './components/ItemCard'
 import { ItemDetail } from './components/ItemDetail'
@@ -50,6 +58,28 @@ const SYNC_MESSAGES: Record<Exclude<SyncResult['status'], 'synced' | 'confirm-de
 
 type OpenBackup = { purpose: 'restore' | 'check'; filename: string; backup: BackupFile }
 
+const SAFETY_COPIES: SafetyCopy[] = [
+  { key: PRE_UPGRADE_KEY, label: 'Copy from before the upgrade' },
+  { key: PRE_SYNC_KEY, label: 'Copy from before the last sync change' },
+]
+const storedCopies = () => SAFETY_COPIES.filter((c) => localStorage.getItem(c.key))
+
+const storedLockMinutes = () => {
+  const minutes = Number(localStorage.getItem(LOCK_KEY))
+  return [1, 3, 5, 15, 30].includes(minutes) ? minutes : isPhone ? 3 : 15
+}
+
+// App shortcuts open a page directly, for example /?view=generator.
+const startView = (): View => {
+  const wanted = new URLSearchParams(window.location.search).get('view')
+  return wanted === 'generator' || wanted === 'bitlocker' ? wanted : 'dashboard'
+}
+
+const MODAL_LABELS: Record<Exclude<ModalMode, null>, string> = {
+  view: 'Entry', add: 'Add entry', edit: 'Edit entry', 'change-password': 'Change master password',
+  'recovery-export': 'Recovery Export', 'backup-password': 'Backup password',
+}
+
 const accountOf = (config: SyncConfig) => `${config.workerUrl}|${config.username}`
 const messageOf = (error: unknown, fallback: string) => (error instanceof Error && error.message ? error.message : fallback)
 
@@ -58,13 +88,17 @@ function App() {
   const [unlockError, setUnlockError] = useState('')
   const [items, setItems] = useState<VaultItem[]>([])
   const [query, setQuery] = useState('')
-  const [lockMinutes, setLockMinutes] = useState(isPhone ? 3 : 15)
+  const [lockMinutes, setLockMinutes] = useState(storedLockMinutes)
   const [toast, setToast] = useState('')
   const [importStatus, setImportStatus] = useState('')
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null)
   const [webauthnAvailable, setWebauthnAvailable] = useState(isWebAuthnAvailable)
   const [sortOrder, setSortOrder] = useState<SortOrder>('alpha')
   const [selectedCategory, setSelectedCategory] = useState<string>('all')
+  const [view, setView] = useState<View>(startView)
+  const [draftType, setDraftType] = useState('login')
+  const [lastBackup, setLastBackup] = useState(() => localStorage.getItem(LAST_BACKUP_KEY))
+  const [copies, setCopies] = useState(storedCopies)
   const [modalMode, setModalMode] = useState<ModalMode>(null)
   const [selectedItem, setSelectedItem] = useState<VaultItem | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -110,6 +144,7 @@ function App() {
     setModalMode(null)
     setSelectedItem(null)
     setSelectedCategory('all')
+    setView('dashboard')
   }, [session, reauth])
 
   useAutoLock(isLocked, lockMinutes, lockNow)
@@ -293,9 +328,28 @@ function App() {
     } catch { setToast('This file is damaged and cannot be opened.') }
   }
 
-  const openAddForm = () => {
+  const openAddForm = (type = 'login') => {
+    setDraftType(type)
     setEditingId(null)
     setModalMode('add')
+  }
+
+  const changeLockMinutes = (minutes: number) => {
+    localStorage.setItem(LOCK_KEY, String(minutes))
+    setLockMinutes(minutes)
+  }
+
+  const showFilter = (filter: string) => {
+    setSelectedCategory(filter)
+    setQuery('')
+    setView('items')
+  }
+
+  const showView = (next: View) => {
+    if (next === 'items') setSelectedCategory('all')
+    if (next === 'settings') setCopies(storedCopies())
+    setView(next)
+    window.scrollTo(0, 0)
   }
 
   const saveGenerated = (value: string) => {
@@ -352,7 +406,9 @@ function App() {
       const { backup, missing } = await addAttachments(makeBackup(await session.verifiedBlob()), attachmentsOf(session.items), loadFile)
       if (missing.length && !window.confirm(`${missing.length} attached file(s) are missing or damaged and will not be in this backup: ${missing.join(', ')}. Continue?`)) return
       saveAs(JSON.stringify(backup, null, 2), `vault-encrypted-backup-${backup.exportedAt}.json`, 'application/json')
-      localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString())
+      const now = new Date().toISOString()
+      localStorage.setItem(LAST_BACKUP_KEY, now)
+      setLastBackup(now)
       setToast('Encrypted backup downloaded')
     } catch { setImportStatus('Export failed: the stored vault could not be verified.') }
   }
@@ -449,6 +505,31 @@ function App() {
     return { success: true }
   }
 
+  const strengthen = async () => {
+    if (!session || !(await confirmUser())) return
+    if (!window.confirm('Export a backup first if you have not. After this, versions of the app from before this feature cannot open the vault. Continue?')) return
+    try {
+      await session.strengthen()
+      setToast('Encryption strengthened')
+      if (syncConfig) void runSync(session, syncConfig)
+    } catch (error) { setImportStatus(messageOf(error, 'Could not re-encrypt. Nothing was changed.')) }
+  }
+
+  // ── Safety copies ──
+
+  const saveCopy = async (copy: SafetyCopy) => {
+    const blob = localStorage.getItem(copy.key)
+    if (!blob || !(await confirmUser())) return
+    saveAs(JSON.stringify(makeBackup(blob), null, 2), `vault-safety-copy-${new Date().toISOString().slice(0, 10)}.json`, 'application/json')
+  }
+
+  const deleteCopy = async (copy: SafetyCopy) => {
+    if (!(await confirmUser())) return
+    if (!window.confirm(`Delete “${copy.label}”? Your vault is not affected.`)) return
+    localStorage.removeItem(copy.key)
+    setCopies(storedCopies())
+  }
+
   // ── Install PWA ──
 
   const installApp = async () => {
@@ -462,7 +543,7 @@ function App() {
 
   useEffect(() => {
     if (!toast) return
-    const timeout = window.setTimeout(() => setToast(''), 1500)
+    const timeout = window.setTimeout(() => setToast(''), 3000)
     return () => window.clearTimeout(timeout)
   }, [toast])
 
@@ -489,35 +570,39 @@ function App() {
     return () => window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt)
   }, [])
 
-  useEffect(() => {
-    const onKeyDown = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape' && modalMode !== null && !reauth) closeModal()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [modalMode, reauth, closeModal])
-
   // ── Derived State ──
 
-  const filteredItems = useMemo(
-    () => filterItems(items, query, selectedCategory, sortOrder),
-    [items, query, selectedCategory, sortOrder],
-  )
+  const health = useMemo(() => vaultHealth(items), [items])
+  const filteredItems = useMemo(() => {
+    const flagged = selectedCategory.startsWith('health:') ? health[selectedCategory.slice(7) as HealthCheck] : null
+    return flagged
+      ? filterItems(items.filter((i) => flagged.has(i.id)), query, 'all', sortOrder)
+      : filterItems(items, query, selectedCategory, sortOrder)
+  }, [items, health, query, selectedCategory, sortOrder])
   const counts = useMemo(() => countBy(items), [items])
+  const filters = [
+    { id: 'favorites', label: 'Favorites', count: counts.favorites },
+    ...HEALTH_CHECKS.map((h) => ({ id: `health:${h.id}`, label: h.label, count: health[h.id].size })).filter((f) => f.id === selectedCategory),
+    ...ENTRY_TYPES.map((t) => ({ id: `type:${t.id}`, label: t.plural, count: counts.types[t.id] ?? 0 })),
+    ...Object.keys(counts.tags).sort((a, b) => a.localeCompare(b)).map((tag) => ({ id: `tag:${tag}`, label: `# ${tag}`, count: counts.tags[tag] })),
+  ].filter((f) => f.count > 0 || f.id === selectedCategory)
   const reusedBy = useMemo(() => selectedItem
     ? [...new Set(reuseGroups(items).filter((g) => g.some((i) => i.id === selectedItem.id)).flat()
       .filter((i) => i.id !== selectedItem.id).map((i) => i.title))]
     : [], [items, selectedItem])
   const newForm = {
-    ...toFormData(undefined, !draftPassword && selectedCategory.startsWith('type:') ? selectedCategory.slice(5) : undefined),
+    ...toFormData(undefined, draftType),
     password: draftPassword,
   }
+  const renderItem = (item: VaultItem) => (
+    <ItemCard key={item.id} item={item} onOpen={openItemDetail} onCopy={copyText} onToggleFavorite={toggleFavorite} />
+  )
 
   // ── Render ──
 
   return (
     <div className="app-shell">
-      {toast && <p className="toast">{toast}</p>}
+      <div role="status" className="toast-region">{toast && <p className="toast">{toast}</p>}</div>
 
       {isLocked ? (
         <LockScreen
@@ -531,88 +616,102 @@ function App() {
       ) : (
         <div className="vault-layout">
           <Sidebar
-            selectedCategory={selectedCategory}
-            onSelectCategory={setSelectedCategory}
+            view={view}
+            filter={selectedCategory}
+            filters={filters}
             counts={counts}
             itemCount={items.length}
-            syncConfig={syncConfig}
-            syncStatus={syncStatus}
-            syncMessage={syncMessage}
-            onSyncPush={() => { if (syncConfig) void runSync(session, syncConfig) }}
-            onSyncDisconnect={disconnectSync}
-            onSyncOpen={() => setSyncOpen((v) => !v)}
-            syncOpen={syncOpen}
-            webauthnAvailable={webauthnAvailable}
-            onRegisterBiometric={handleRegisterBiometric}
-            onExcelImport={() => fileInputRef.current?.click()}
-            onExport={exportVault}
-            onRecoveryExport={() => setModalMode('recovery-export')}
-            onRestore={() => pickBackup('restore')}
-            onCheckBackup={() => pickBackup('check')}
+            onView={showView}
+            onFilter={showFilter}
             onLock={lockNow}
-            onChangePassword={() => setModalMode('change-password')}
-            theme={theme}
-            toggleTheme={toggleTheme}
-            installPrompt={installPrompt}
-            onInstall={installApp}
-            fileInputRef={fileInputRef}
-            backupFileRef={backupFileRef}
-            onExcelFileChange={handleExcelImport}
-            onBackupFileChange={handleBackupFile}
+            onInstall={installPrompt && installApp}
           />
+          <input ref={fileInputRef} type="file" accept=".xlsx,.xls,.csv" onChange={handleExcelImport} className="hidden" aria-label="Spreadsheet to import" />
+          <input ref={backupFileRef} type="file" accept=".json" onChange={handleBackupFile} className="hidden" aria-label="Backup file" />
 
-          <div className="main-panel">
-            <TopBar
-              query={query}
-              onQueryChange={setQuery}
-              sortOrder={sortOrder}
-              onSortChange={setSortOrder}
-              lockMinutes={lockMinutes}
-              onLockMinutesChange={setLockMinutes}
-              onAdd={openAddForm}
-              onGenerate={() => setModalMode('generator')}
-            />
-
+          <main className="main-panel">
+            {view === 'items' && (
+              <TopBar query={query} onQueryChange={setQuery} sortOrder={sortOrder} onSortChange={setSortOrder}
+                onAdd={() => openAddForm(selectedCategory.startsWith('type:') ? selectedCategory.slice(5) : undefined)} />
+            )}
             <div className="main-content">
-              {importStatus && <p className="import-status" role="status">{importStatus}</p>}
-
-              <p className="entry-count">
-                {filteredItems.length !== items.length
-                  ? `${filteredItems.length} of ${items.length} entries`
-                  : `${items.length} ${items.length === 1 ? 'entry' : 'entries'}`}
-              </p>
-
-              {syncOpen && (
-                <SyncPanel
-                  onSubmit={handleSyncSubmit}
-                  onCancel={() => { setSyncOpen(false); setSyncError('') }}
-                  error={syncError}
-                />
+              {syncMessage && <p className="notice" role="alert">{syncMessage}</p>}
+              {importStatus && (
+                <p className="import-status" role="status">
+                  {importStatus} <button type="button" className="link" onClick={() => setImportStatus('')}>Dismiss</button>
+                </p>
               )}
 
-              <div className="item-list">
-                {filteredItems.length === 0 ? (
-                  <p className="empty">{items.length ? 'No matching entries.' : <>No entries yet. Click <strong>+ Add</strong> to get started.</>}</p>
-                ) : (
-                  filteredItems.map((item) => (
-                    <ItemCard
-                      key={item.id}
-                      item={item}
-                      onOpen={openItemDetail}
-                      onCopy={copyText}
-                      onToggleFavorite={toggleFavorite}
-                    />
-                  ))
-                )}
-              </div>
+              {view === 'dashboard' && (
+                <Dashboard items={items} health={health} lastBackup={lastBackup} renderItem={renderItem}
+                  onFilter={showFilter} onAdd={openAddForm} onBackup={exportVault} />
+              )}
+
+              {view === 'items' && (
+                <>
+                  <h2 className="visually-hidden">Entries</h2>
+                  <FilterChips filters={filters} filter={selectedCategory} onFilter={setSelectedCategory} />
+                  <p className="entry-count" role="status">
+                    {filteredItems.length !== items.length
+                      ? `${filteredItems.length} of ${items.length} entries`
+                      : `${items.length} ${items.length === 1 ? 'entry' : 'entries'}`}
+                  </p>
+                  <div className="item-list">
+                    {filteredItems.length === 0
+                      ? <p className="empty">{items.length ? 'No matching entries.' : <>No entries yet. Click <strong>+ Add</strong> to get started.</>}</p>
+                      : filteredItems.map(renderItem)}
+                  </div>
+                </>
+              )}
+
+              {view === 'bitlocker' && (
+                <BitLockerPage items={items} confirmUser={confirmUser} onCopy={copyText} onOpen={openItemDetail} onAdd={() => openAddForm('bitlocker')} />
+              )}
+
+              {view === 'generator' && (
+                <div className="page page--narrow">
+                  <h2>Generator</h2>
+                  <Generator useLabel="Save as new entry" onUse={saveGenerated} onCopy={(value) => copyText(value, 'Value')} />
+                </div>
+              )}
+
+              {view === 'settings' && (
+                <SettingsPage
+                  lockMinutes={lockMinutes}
+                  onLockMinutes={changeLockMinutes}
+                  passkey={webauthnAvailable}
+                  onRegisterPasskey={handleRegisterBiometric}
+                  onChangePassword={() => setModalMode('change-password')}
+                  iterations={session.iterations}
+                  onStrengthen={strengthen}
+                  lastBackup={lastBackup}
+                  onExport={exportVault}
+                  onCheckBackup={() => pickBackup('check')}
+                  onRestore={() => pickBackup('restore')}
+                  onRecoveryExport={() => setModalMode('recovery-export')}
+                  onImport={() => fileInputRef.current?.click()}
+                  copies={copies}
+                  onSaveCopy={saveCopy}
+                  onDeleteCopy={deleteCopy}
+                  syncConfig={syncConfig}
+                  syncStatus={syncStatus}
+                  syncOpen={syncOpen}
+                  syncPanel={<SyncPanel onSubmit={handleSyncSubmit} onCancel={() => { setSyncOpen(false); setSyncError('') }} error={syncError} />}
+                  onSyncOpen={() => setSyncOpen(true)}
+                  onSyncNow={() => { if (syncConfig) void runSync(session, syncConfig) }}
+                  onSyncDisconnect={disconnectSync}
+                  theme={theme}
+                  onToggleTheme={toggleTheme}
+                />
+              )}
             </div>
-          </div>
+          </main>
         </div>
       )}
 
       {/* Modal */}
       {modalMode !== null && (
-        <Modal onClose={closeModal}>
+        <Modal key={modalMode} label={MODAL_LABELS[modalMode]} onClose={closeModal} closeOnBackdrop={modalMode === 'view'}>
           {modalMode === 'view' && selectedItem && (
             <ItemDetail
               item={selectedItem}
@@ -635,12 +734,6 @@ function App() {
               onCancel={closeModal}
             />
           )}
-          {modalMode === 'generator' && !isLocked && (
-            <>
-              <h2>Generator</h2>
-              <Generator useLabel="Save as new entry" onUse={saveGenerated} onCopy={(value) => copyText(value, 'Value')} />
-            </>
-          )}
           {modalMode === 'recovery-export' && !isLocked && webauthnAvailable && (
             <RecoveryExportForm attachments={attachmentsOf(items)} onCancel={closeModal} />
           )}
@@ -657,7 +750,7 @@ function App() {
       )}
 
       {session && reauth && (
-        <Modal onClose={() => reauth.done(false)}>
+        <Modal label="Confirm it’s you" onClose={() => reauth.done(false)}>
           <ReauthForm passkey={webauthnAvailable} verify={(password) => session.verify(password)} onDone={reauth.done} />
         </Modal>
       )}

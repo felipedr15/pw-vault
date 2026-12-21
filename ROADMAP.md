@@ -8,7 +8,7 @@ Each phase is built and tested locally, then reviewed. Deployment is always appr
 | 2 | Typed entries, attachments, favorites, tags, search | Built, awaiting review |
 | 3 | Password, passphrase and PIN generator, strength and reuse checks | Built, awaiting review |
 | 4 | Sync conflict handling, fresh authentication, hardening, dependencies | Built, awaiting review |
-| 5 | Dashboard, responsive layout, BitLocker and security pages, accessibility | Next |
+| 5 | Dashboard, responsive layout, BitLocker and settings pages, accessibility | Built, awaiting review |
 
 ## Later
 

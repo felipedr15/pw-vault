@@ -2,7 +2,7 @@
 
 ## Reporting
 
-Please report a suspected vulnerability privately through GitHub's **Report a vulnerability** button, not in a public issue. Never include real vault data.
+Please do not describe a suspected vulnerability in a public issue. Use the **Report a vulnerability** button on the repository's Security tab. If it is not there, open an issue that asks for a private contact and gives no details. Never include real vault data.
 
 ## Design
 

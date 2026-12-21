@@ -29,12 +29,12 @@ export function ItemCard({ item, onOpen, onCopy, onToggleFavorite }: ItemCardPro
           {item.favorite ? '★' : '☆'}
         </button>
         {item.username && (
-          <button type="button" className="secondary small" aria-label={`Copy username of ${item.title}`}
-            onClick={() => onCopy(item.username, 'Username')}>User</button>
+          <button type="button" className="secondary small copy-user" aria-label={`Copy username of ${item.title}`}
+            onClick={() => onCopy(item.username, 'Username')}>Username</button>
         )}
         {secret && (
           <button type="button" className="secondary small" aria-label={`Copy ${secret.label.toLowerCase()} of ${item.title}`}
-            onClick={() => onCopy(secret.value, secret.label, type.sensitive)}>{type.id === 'login' ? 'PW' : 'Copy'}</button>
+            onClick={() => onCopy(secret.value, secret.label, type.sensitive)}>{type.id === 'login' ? 'Password' : 'Copy'}</button>
         )}
       </div>
     </article>

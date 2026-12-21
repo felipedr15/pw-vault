@@ -12,7 +12,9 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       manifest: {
-        name: 'Password Vault',
+        id: '/',
+        lang: 'en',
+        name: 'MDLO Password Vault',
         short_name: 'Vault',
         description: 'Encrypted local password vault',
         theme_color: '#0d80c6',
@@ -20,6 +22,11 @@ export default defineConfig({
         display: 'standalone',
         scope: '/',
         start_url: '/',
+        categories: ['security', 'utilities', 'productivity'],
+        shortcuts: [
+          { name: 'Password generator', short_name: 'Generator', url: '/?view=generator', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }] },
+          { name: 'BitLocker keys', short_name: 'BitLocker', url: '/?view=bitlocker', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }] },
+        ],
         icons: [
           { src: '/app-icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
           { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
@@ -30,6 +37,8 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
+        // Android checks this address itself, so it must never get the app page.
+        navigateFallbackDenylist: [/^\/\.well-known\//],
       },
     }),
   ],

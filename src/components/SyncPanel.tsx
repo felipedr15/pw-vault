@@ -19,9 +19,9 @@ export function SyncPanel({ onSubmit, onCancel, error }: SyncPanelProps) {
   }
 
   return (
-    <section className="card sync-panel">
+    <div className="sync-panel">
       <form onSubmit={handleSubmit} className="stack">
-        <h2>Cloud Sync Setup</h2>
+        <h4>Cloud Sync Setup</h4>
         <p className="sync-note">Your vault is encrypted before it leaves this device. Every device must use the same master password. Attached files stay on this device.</p>
         <div className="inline">
           <button type="button" className={isRegistering ? '' : 'secondary'} onClick={() => setIsRegistering(true)}>New account</button>
@@ -45,6 +45,6 @@ export function SyncPanel({ onSubmit, onCancel, error }: SyncPanelProps) {
           <button type="button" className="secondary" onClick={onCancel}>Cancel</button>
         </div>
       </form>
-    </section>
+    </div>
   )
 }

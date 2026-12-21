@@ -2,7 +2,7 @@
 // never contacted: every request to it is answered here.
 import { decryptVault, encryptVault } from '../../src/lib/crypto.ts'
 import { makeServer } from '../sync-support.mjs'
-import { PASSWORD, VAULT, assert, suite, unlock } from './harness.mjs'
+import { PASSWORD, VAULT, assert, go, suite, unlock } from './harness.mjs'
 
 const item = (id, over = {}) => ({ id, title: `Entry ${id}`, username: 'u', password: `fake-${id}`, website: `${id}.example.invalid`, notes: '', tags: [], updatedAt: '2026-01-01T00:00:00Z', ...over })
 const SYNC = 'password_vault_sync_v1'
@@ -24,8 +24,13 @@ await suite('sync', async ({ check, openProfile, origin }) => {
   const token = (await server.request('POST', '/api/register', { body: { username: 'synthetic', password: 'synthetic-sync-pw' } })).data.token
   const blob = await encryptVault(PASSWORD, { items: [item('a'), item('b')] })
   const vaultOf = async (d) => (await decryptVault(PASSWORD, (await d.store())[VAULT])).items
-  const synced = (d) => d.page.locator('.sync-dot--synced').waitFor()
+  const synced = async (d) => {
+    await go(d.page, 'Settings')
+    await d.page.getByText('synthetic: Up to date').waitFor()
+    await go(d.page, 'All Items')
+  }
   const syncNow = async (d) => {
+    await go(d.page, 'Settings')
     const done = d.page.waitForResponse((r) => r.url().endsWith('/api/vault'))
     await d.page.getByRole('button', { name: 'Sync', exact: true }).click()
     await done
@@ -40,6 +45,7 @@ await suite('sync', async ({ check, openProfile, origin }) => {
 
   const one = await open()
   await check('connecting through the form uploads only ciphertext', async () => {
+    await go(one.page, 'Settings')
     await one.page.getByRole('button', { name: 'Enable Cloud Sync' }).click()
     await one.page.getByLabel('Username', { exact: true }).fill('synthetic')
     await one.page.getByLabel('Sync password').fill('synthetic-sync-pw')
@@ -88,6 +94,7 @@ await suite('sync', async ({ check, openProfile, origin }) => {
     const count = () => server.db.prepare('SELECT count(*) AS n FROM sessions').get().n
     const before = count()
     const done = one.page.waitForResponse((r) => r.url().endsWith('/api/logout'))
+    await go(one.page, 'Settings')
     await one.page.getByRole('button', { name: 'Disconnect' }).click()
     await done
     assert.equal(count(), before - 1)

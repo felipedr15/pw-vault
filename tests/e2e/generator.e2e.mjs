@@ -1,5 +1,5 @@
 import { decryptVault, encryptVault } from '../../src/lib/crypto.ts'
-import { PASSWORD, VAULT, assert, suite, unlock } from './harness.mjs'
+import { PASSWORD, VAULT, assert, go, suite, unlock } from './harness.mjs'
 
 const used = { id: '1', title: 'Existing entry', username: 'u', password: 'fake-reused-value', website: '', notes: '', tags: [], updatedAt: '2026-01-01T00:00:00Z' }
 
@@ -9,7 +9,7 @@ await suite('generator', async ({ check, openProfile }) => {
   const value = () => page.getByLabel('Generated value').innerText()
   const save = async () => { await page.getByRole('button', { name: 'Save', exact: true }).click(); await page.getByRole('dialog').waitFor({ state: 'detached' }) }
 
-  await page.getByRole('button', { name: 'Generator' }).click()
+  await go(page, 'Generator')
   await check('length and character choices apply', async () => {
     assert.equal((await value()).length, 20)
     await page.getByLabel('Length').fill('32')
@@ -37,6 +37,7 @@ await suite('generator', async ({ check, openProfile }) => {
     assert.deepEqual([items[0].title, items[0].password], ['Generated entry', made])
   })
   await check('the form warns about reuse, then replaces the password', async () => {
+    await go(page, 'All Items')
     await page.getByRole('button', { name: '+ Add' }).click()
     assert.equal(await page.getByLabel('Password', { exact: true }).inputValue(), '', 'no leftover generated value')
     await page.getByLabel('Password', { exact: true }).fill(used.password)

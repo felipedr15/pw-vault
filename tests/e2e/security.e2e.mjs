@@ -1,6 +1,6 @@
-import { readFile } from 'node:fs/promises'
 import { decryptVault, encryptVault } from '../../src/lib/crypto.ts'
-import { PASSWORD, VAULT, assert, suite, unlock } from './harness.mjs'
+import { PASSWORD, VAULT, assert, go, suite, unlock } from './harness.mjs'
+import { contents } from './environment.mjs'
 
 const SECRET = 'SYNTHETIC-RECOVERY-CODE'
 const base = { username: 'u', password: 'fake-1', website: 'example.invalid', notes: '', tags: [], updatedAt: '2026-01-01T00:00:00Z' }
@@ -67,6 +67,7 @@ await suite('security', async ({ check, openProfile }) => {
   await check('export asks again, can be canceled, and downloads after confirming', async () => {
     const exportButton = page.getByRole('button', { name: 'Export', exact: true })
     let downloads = 0
+    await go(page, 'Settings')
     page.on('download', () => { downloads += 1 })
     await exportButton.click()
     await confirm.waitFor()
@@ -76,7 +77,7 @@ await suite('security', async ({ check, openProfile }) => {
     await exportButton.click()
     const waiting = page.waitForEvent('download')
     await reauth(PASSWORD)
-    backup = await readFile(await (await waiting).path())
+    backup = await contents(waiting)
     assert.equal((await decryptVault(PASSWORD, JSON.parse(backup).vaultBlob)).items.length, 2)
   })
   const checkFile = async (buffer) => {
@@ -103,6 +104,7 @@ await suite('security', async ({ check, openProfile }) => {
     const other = await context.newPage()
     await other.goto(page.url())
     await unlock(other)
+    await go(page, 'All Items')
     await page.getByText('Plain login').click()
     await page.getByRole('button', { name: 'Edit', exact: true }).click()
     await page.getByLabel('Website').fill('from-first.example.invalid')
