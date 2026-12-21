@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import type { FormEvent } from 'react'
-import { unlockMasterPasswordWithWebAuthn } from '../lib/webauthn'
+import { passkeyMessage, unlockWithPasskey } from '../lib/webauthn'
 
 type ReauthFormProps = {
   passkey: boolean
   verify: (password: string) => boolean
   onDone: (ok: boolean) => void
 }
+
+const PASSKEY_MISMATCH = 'This passkey no longer matches the vault. Use your master password.'
 
 export function ReauthForm({ passkey, verify, onDone }: ReauthFormProps) {
   const [password, setPassword] = useState('')
@@ -18,9 +20,9 @@ export function ReauthForm({ passkey, verify, onDone }: ReauthFormProps) {
     else setError('Incorrect master password.')
   }
   const usePasskey = async () => {
-    const unlocked = await unlockMasterPasswordWithWebAuthn()
-    if (unlocked !== null && verify(unlocked)) onDone(true)
-    else setError('Passkey verification failed.')
+    const result = await unlockWithPasskey()
+    if ('ok' in result && verify(result.ok)) onDone(true)
+    else setError('ok' in result ? PASSKEY_MISMATCH : passkeyMessage(result))
   }
 
   return (

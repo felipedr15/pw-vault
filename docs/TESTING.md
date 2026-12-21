@@ -26,6 +26,7 @@ Optional settings:
 | `tests/e2e/generator.e2e.mjs` | Generator options, saving into entries, reuse warnings |
 | `tests/e2e/sync.e2e.mjs` | Two devices against the real Worker code on local SQLite: merging, conflicts, mismatched passwords |
 | `tests/e2e/security.e2e.mjs` | Content security policy, fresh sign-in, backup check, two tabs, locking on waking |
+| `tests/e2e/passkey.e2e.mjs` | Passkey failures: refused, no PRF key, mismatched record; replacing a passkey |
 | `tests/e2e/interface.e2e.mjs` | Dashboard, BitLocker page, settings, navigation and keyboard use |
 | `tests/e2e/pages-*.e2e.mjs` | Every page on desktop and phone sizes, light and dark: fit and accessibility |
 

@@ -9,7 +9,7 @@ import { VaultSession } from './lib/vaultSession'
 import type { SyncResult } from './lib/vaultSession'
 import { signIn, signOut, syncApi } from './lib/syncApi'
 import { applyEdit } from './lib/merge'
-import { isWebAuthnAvailable, registerWebAuthn, unlockMasterPasswordWithWebAuthn } from './lib/webauthn'
+import { isWebAuthnAvailable, passkeyMessage, registerPasskey, unlockWithPasskey } from './lib/webauthn'
 import { copyToClipboard, lazyLoadXLSX, saveAs } from './lib/utils'
 import { countReplaced, mergeRestoredItems } from './lib/restore'
 import { ENTRY_TYPES, applyForm, readItems, toFormData, typeOf } from './lib/entryTypes'
@@ -254,9 +254,9 @@ function App() {
   }
 
   const handleUnlockBiometric = async () => {
-    const password = await unlockMasterPasswordWithWebAuthn()
-    if (!password) { setUnlockError('Biometric authentication failed.'); return }
-    if (await unlockWith(password)) setToast('Unlocked with biometric')
+    const result = await unlockWithPasskey()
+    if (!('ok' in result)) { setUnlockError(passkeyMessage(result)); return }
+    if (await unlockWith(result.ok)) setToast('Unlocked with biometric')
   }
 
   // ── Entry CRUD ──
@@ -481,9 +481,13 @@ function App() {
 
   const handleRegisterBiometric = async () => {
     if (!session || !(await confirmUser())) return
-    const success = await session.wrapPassword((password) => registerWebAuthn('Password Vault User', password)).catch(() => false)
-    if (success) { setWebauthnAvailable(true); setToast('Biometric registered') }
-    else setToast('Biometric unlock requires a browser and device that support passkey PRF.')
+    const replacing = webauthnAvailable
+    const result = await session.wrapPassword((password) => registerPasskey(`Password Vault ${new Date().toISOString().slice(0, 10)}`, password))
+      .catch(() => ({ problem: 'canceled' as const }))
+    if ('ok' in result) { setWebauthnAvailable(true); setToast(replacing ? 'Passkey replaced' : 'Biometric registered'); return }
+    setImportStatus(`${replacing ? 'The passkey was not replaced. The existing one is unchanged. ' : 'Biometric unlock was not set up. '}${result.problem === 'no-key'
+      ? 'This phone or browser did not return the key the vault needs (PRF), so the new passkey is not used.'
+      : passkeyMessage(result)}`)
   }
 
   const handleChangePassword = async (currentPassword: string, newPassword: string): Promise<{ success: boolean; error?: string }> => {

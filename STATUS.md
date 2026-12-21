@@ -45,6 +45,12 @@ Branch `feature/vault-phases-2-5`, based on the live commit `5a4ace5`. Local onl
 - If the server is ever restored from an older copy, entries missing there are kept, not treated as deleted.
 - Sync was tested against failures at every step: no connection, a lost answer, a full disk, and a damaged or cut-off cloud copy.
 
+## Passkeys
+
+- A failed passkey now says why: refused or not on this device, no PRF key from the phone or browser, or no longer matching the vault. Nothing changes, and the master password still works.
+- **Replace passkey** in Settings sets up a new one. The existing one stays in use unless the new one works.
+- New passkeys are named with the date, so they can be told apart in a passkey manager.
+
 ## Release order
 
 1. Release the site and open it on every device, so that each one updates. Sync pauses.

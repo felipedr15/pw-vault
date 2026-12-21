@@ -189,7 +189,7 @@ try {
     await verified(false)
     await openExport(page); await submit(page)
     await page.clock.fastForward(61_000)
-    await page.getByText('Passkey verification was canceled or failed').waitFor({ timeout: 70_000 })
+    await page.getByText('The passkey was canceled, timed out').waitFor({ timeout: 70_000 })
     await noDownload(); await unchanged()
     await closeModal(page)
   })

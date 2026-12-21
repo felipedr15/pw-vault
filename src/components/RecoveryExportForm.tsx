@@ -3,7 +3,7 @@ import type { FormEvent } from 'react'
 import type { AttachmentMeta } from '../types'
 import { STORAGE_KEY } from '../lib/constants'
 import { createRecoveryBackup } from '../lib/crypto'
-import { unlockMasterPasswordWithWebAuthn } from '../lib/webauthn'
+import { passkeyMessage, unlockWithPasskey } from '../lib/webauthn'
 import { addAttachments } from '../lib/backup'
 import { loadFile } from '../lib/attachmentStore'
 
@@ -45,12 +45,13 @@ export function RecoveryExportForm({ attachments, onCancel }: { attachments: Att
       const originalBlob = localStorage.getItem(STORAGE_KEY)
       if (!originalBlob) throw new Error('No existing vault found.')
       // Require a fresh user-verified passkey operation; never show or copy the old password.
-      const currentPassword = await unlockMasterPasswordWithWebAuthn()
+      const unlocked = await unlockWithPasskey()
       if (!active.current) return
-      if (!currentPassword) {
-        setError('Passkey verification was canceled or failed. Your vault is unchanged.')
+      if (!('ok' in unlocked)) {
+        setError(`${passkeyMessage(unlocked)} Your vault is unchanged.`)
         return
       }
+      const currentPassword = unlocked.ok
       if (newPassword === currentPassword) {
         setError('Choose a different recovery password.')
         return

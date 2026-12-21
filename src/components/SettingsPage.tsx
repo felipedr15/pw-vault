@@ -54,9 +54,9 @@ export function SettingsPage(p: SettingsPageProps) {
               {[1, 3, 5, 15, 30].map((m) => <option key={m} value={m}>{m} min</option>)}
             </select>
           </label>
-          <p>{p.passkey ? 'Passkey unlock is set up on this device.' : 'Passkey unlock is not set up on this device.'}</p>
+          <p>{p.passkey ? 'Passkey unlock is set up on this device. If it stops working, replace it here after unlocking with your master password.' : 'Passkey unlock is not set up on this device.'}</p>
           <div className="inline">
-            {!p.passkey && <button type="button" className="secondary" onClick={p.onRegisterPasskey}>Set up Biometric</button>}
+            <button type="button" className="secondary" onClick={p.onRegisterPasskey}>{p.passkey ? 'Replace passkey' : 'Set up Biometric'}</button>
             <button type="button" className="secondary" onClick={p.onChangePassword}>Change Password</button>
           </div>
         </Section>
