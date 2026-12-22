@@ -1,6 +1,25 @@
 # Status
 
-Phases 2 to 5 are complete. The site is released first and the sync Worker second: see [Release order](#release-order).
+Phases 2 to 5 were released on 2026-12-21 and accepted by the owner the same day. The development milestone is closed.
+
+## Release and acceptance
+
+- **Released 2026-12-21:** the site first (pull request #2), then the sync Worker. The database schema did not change, and no stored vault was rewritten.
+- **Automated testing, before release:**
+  - 97 unit tests;
+  - 11 browser suites, in light and dark themes from 320 to 1280 pixels wide;
+  - update and rollback rehearsals with 39-entry synthetic vaults;
+  - sync tests against a local Worker, including clients on the earlier release.
+- **Automated testing, in production:** a smoke test with a throwaway synthetic vault, which never signed in to sync.
+- **Physical Android testing, by the owner with synthetic data:** passkey registration, biometric unlock, Recovery Export and passkey replacement.
+- **Owner acceptance in production, with real data: PASS.**
+  - The installed Android app opens.
+  - The restored vault is complete.
+  - Biometric and master password unlock work, and so does sync between devices.
+  - Recovery Export and the backup check pass.
+  - The existing Android app stays in use; no new APK was needed.
+
+These checks were done by the owner and are reported, not automated.
 
 ## Phase 2: credential management
 
