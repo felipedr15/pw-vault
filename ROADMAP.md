@@ -5,12 +5,12 @@ Each phase is built and tested locally, then reviewed. Deployment is always appr
 | Phase | Scope | State |
 | --- | --- | --- |
 | 1 | Recovery Export | Live since 2026-12-20 |
-| 2 | Typed entries, attachments, favorites, tags, search | Complete |
-| 3 | Password, passphrase and PIN generator, strength and reuse checks | Complete |
-| 4 | Sync conflict handling, fresh authentication, hardening, dependencies | Complete |
-| 5 | Dashboard, responsive layout, BitLocker and settings pages, accessibility | Complete |
+| 2 | Typed entries, attachments, favorites, tags, search | Live since 2026-12-21 |
+| 3 | Password, passphrase and PIN generator, strength and reuse checks | Live since 2026-12-21 |
+| 4 | Sync conflict handling, fresh authentication, hardening, dependencies | Live since 2026-12-21 |
+| 5 | Dashboard, responsive layout, BitLocker and settings pages, accessibility | Live since 2026-12-21 |
 
-Phases 2 to 5 are released together. Known limitations are listed in [STATUS.md](STATUS.md#known-limitations).
+Phases 2 to 5 were released together and accepted by the owner. The milestone is closed. Known limitations are listed in [STATUS.md](STATUS.md#known-limitations). The items below are deferred and not scheduled.
 
 ## Later
 
